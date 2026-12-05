@@ -289,7 +289,14 @@ function TemplateEditorModal({
 
           <Label
             label="Description template (optional)"
-            hint="Leave blank to skip the description on apply."
+            hint={
+              <>
+                Leave blank to skip the description on apply. To keep captions from all
+                reading the same, write several wordings with a line of <code>---</code>{" "}
+                between them: one is picked each time, and a bulk apply gives each photo
+                a different one.
+              </>
+            }
           >
             <textarea
               className="fp-textarea"
@@ -297,7 +304,7 @@ function TemplateEditorModal({
               onChange={(e) =>
                 setForm((f) => ({ ...f, description_template: e.target.value }))
               }
-              rows={2}
+              rows={Math.min(14, Math.max(3, (form.description_template ?? "").split("\n").length + 1))}
               style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
             />
           </Label>

@@ -247,6 +247,19 @@ function InstagramPanel() {
               A handle Instagram refuses is dropped and the post still goes out.
             </div>
           </div>
+          <div>
+            <DefaultTargetToggle
+              value={(cfg?.caption_variety ?? "true") !== "false"}
+              onToggle={(v) => saveCfg.mutate({ caption_variety: v ? "true" : "false" })}
+              label="Vary the caption layout"
+            />
+            <div style={{ fontSize: 12, color: "var(--text-dim)", marginLeft: 26, marginTop: 2 }}>
+              Same words on every post, but the camera line, your signature and the
+              performer mentions change order and punctuation from one post to the next,
+              so the profile doesn't read as one caption stamped out daily. The
+              description always comes first and the hashtags last.
+            </div>
+          </div>
           {testResult && (
             <div
               style={{

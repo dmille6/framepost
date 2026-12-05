@@ -22,6 +22,7 @@ import {
   type Venue,
 } from "../api/client";
 import ApplyTemplateDialog from "./ApplyTemplateDialog";
+import { dealVariants } from "../lib/templateVariants";
 import { formatPerformerForTemplate, formatTemplateDate } from "./MetadataEditor";
 import MultiSelectChips from "./MultiSelectChips";
 import PerformersField from "./PerformersField";
@@ -41,6 +42,10 @@ export default function BulkEditDialog({ postIds, onCancel, onApplied }: Props) 
   // Field values
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  // Every wording the applied template offers. While the description box still holds
+  // one of them untouched, each draft is dealt its own; typing over it means the
+  // photographer wants exactly that text on all of them.
+  const [descriptionVariants, setDescriptionVariants] = useState<string[]>([]);
   const [tags, setTags] = useState("");
   const [tagsMode, setTagsMode] = useState<"append" | "replace">("append");
   const [privacy, setPrivacy] = useState("public");
@@ -122,6 +127,9 @@ export default function BulkEditDialog({ postIds, onCancel, onApplied }: Props) 
   const [error, setError] = useState<string | null>(null);
 
 
+  const dealsWordings =
+    descriptionVariants.length > 1 && descriptionVariants.includes(description.trim());
+
   const apply = useMutation({
     mutationFn: async (ids: string[]) => {
       const total = ids.length;
@@ -145,6 +153,10 @@ export default function BulkEditDialog({ postIds, onCancel, onApplied }: Props) 
       if (bulkShow.trim()) baseBody.show = bulkShow.trim();
       if (bulkCity.trim()) baseBody.city = bulkCity.trim();
 
+      const dealtDescriptions = dealsWordings
+        ? dealVariants(descriptionVariants, ids.length)
+        : null;
+
       let done = 0;
       let failed = 0;
 
@@ -157,6 +169,7 @@ export default function BulkEditDialog({ postIds, onCancel, onApplied }: Props) 
           }
           // Tags handling: append (merge with existing, dedup) vs replace.
           let body: PostUpdate = { ...baseBody };
+          if (dealtDescriptions) body.description = dealtDescriptions[ids.indexOf(postId)];
           if (tags.trim()) {
             if (tagsMode === "replace") {
               body.tags = tags.trim();
@@ -370,7 +383,14 @@ export default function BulkEditDialog({ postIds, onCancel, onApplied }: Props) 
             />
           </BlockField>
 
-          <Field label="Description" hint="Replaces. Leave blank to keep existing.">
+          <Field
+            label="Description"
+            hint={
+              dealsWordings
+                ? `Replaces. This template has ${descriptionVariants.length} wordings — each draft gets one, shuffled so neighbours differ. Edit the text to use it as-is on all of them.`
+                : "Replaces. Leave blank to keep existing."
+            }
+          >
             <textarea
               className="fp-textarea"
               value={description}
@@ -737,10 +757,13 @@ export default function BulkEditDialog({ postIds, onCancel, onApplied }: Props) 
           }}
           draftKey={`bulk:${[...postIds].sort().join(",")}`}
           onCancel={() => setTemplateOpen(false)}
-          onApply={({ title: t, description: d }) => {
+          onApply={({ title: t, description: d, descriptionVariants: all }) => {
             // Fills the bulk fields; the user still reviews before Apply-to-N.
             setTitle(t);
-            if (d) setDescription(d);
+            if (d) {
+              setDescription(d);
+              setDescriptionVariants(all);
+            }
             setTemplateOpen(false);
           }}
         />

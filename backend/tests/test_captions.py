@@ -376,3 +376,141 @@ def test_handle_written_in_text_still_suppresses_the_mention(db):
 
     ctx = performers_svc.caption_context_for_post(db, post)
     assert ctx.mention_block == ""
+
+
+# --- caption variety ------------------------------------------------------------------
+
+from models import AppConfig, Performer, PostPerformer  # noqa: E402
+from services import caption_text  # noqa: E402
+
+_SHOT_FIELDS = dict(
+    include_exif=1, camera_make="SONY", camera_model="ILCE-7RM4", lens="FE 24mm F1.4 GM",
+    focal_length=24.0, aperture=2.5, shutter_speed="1/400", iso=3200,
+)
+_SIGNATURE = "@darrellmillerphotography"
+_DESCRIPTION = "Valentina Jadore performing in High Society Burlesque - June 2026"
+
+
+def _varied_post(db) -> Post:
+    """A post with every footer block present: camera line, signature, a mention the
+    description doesn't already carry, and hashtags."""
+    if not db.get(AppConfig, "instagram_signature"):
+        db.add(AppConfig(key="instagram_signature", value=_SIGNATURE))
+    post = _post(title="Valentina Jadore", description=_DESCRIPTION,
+                 tags="burlesque neworleans", **_SHOT_FIELDS)
+    venue_account = db.get(Performer, "allways")
+    if not venue_account:
+        venue_account = Performer(id="allways", display_name="Allways Cabaret",
+                                  instagram_handle="allways_cabaret_club")
+        db.add(venue_account)
+    db.add(post)
+    db.flush()
+    db.add(PostPerformer(post_id=post.id, performer_id=venue_account.id, position=0))
+    db.commit()
+    return post
+
+
+def test_instagram_captions_do_not_all_share_one_layout(db):
+    """The complaint: scroll the profile and every caption has the same blocks in the
+    same order with the same punctuation. Same content, forty posts — the layouts must
+    differ, and every one must still carry every block."""
+    skeletons = set()
+    for _ in range(40):
+        post = _varied_post(db)
+        caption = _build_caption_for("instagram", post, db)
+        # The description leads (it is all Instagram shows before "more") and the
+        # hashtags close, whatever happens in between.
+        assert caption.startswith(_DESCRIPTION + "\n\n")
+        assert caption.rsplit("\n\n", 1)[1].startswith("#")
+        assert _SIGNATURE in caption
+        assert "@allways_cabaret_club" in caption
+        for fact in ("Sony α7R IV", "FE 24mm F1.4 GM", "24mm", "f/2.5", "1/400s", "ISO 3200"):
+            assert fact in caption
+        skeletons.add(caption)
+    assert len(skeletons) >= 8
+
+
+def test_a_post_keeps_its_layout_between_builds(db):
+    """Retries rebuild the caption, and the Instagram container checkpoint fingerprints
+    it. A layout that reshuffled between attempts would read as an edit."""
+    post = _varied_post(db)
+    first = _build_caption_for("instagram", post, db)
+    assert all(_build_caption_for("instagram", post, db) == first for _ in range(5))
+    # And it survives a process restart: nothing here may depend on hash() salting.
+    # Pinned values: these would change if the pick ever depended on the process.
+    assert caption_text.variety_pick("abc123", "footer-order", 4) == 3
+    assert caption_text.variety_pick("post-1", "shot-style", 4) == 2
+    assert caption_text.variety_pick("post-2", "shot-style", 4) == 0
+    assert caption_text.variety_pick("anything", "shot-style", 1) == 0
+
+
+def test_caption_variety_can_be_switched_off(db):
+    db.add(AppConfig(key="caption_variety", value="false"))
+    db.commit()
+    shot = "Sony α7R IV · FE 24mm F1.4 GM · 24mm · f/2.5 · 1/400s · ISO 3200"
+    skeletons = set()
+    for _ in range(12):
+        post = _varied_post(db)
+        caption = _build_caption_for("instagram", post, db)
+        assert caption.split("\n\n")[:3] == [_DESCRIPTION, shot, _SIGNATURE]
+        skeletons.add(caption)
+    assert len(skeletons) == 1
+
+
+def test_other_platforms_keep_the_one_layout(db):
+    skeletons = {_build_caption_for("pixelfed", _varied_post(db), db) for _ in range(12)}
+    assert len(skeletons) == 1
+
+
+def test_every_shot_style_states_the_same_facts():
+    post = _post(**_SHOT_FIELDS)
+    rendered = {style: caption_text.format_shot_info(post, style)
+                for style in caption_text.SHOT_INFO_STYLES}
+    assert len(set(rendered.values())) == len(caption_text.SHOT_INFO_STYLES)
+    for text in rendered.values():
+        for fact in ("Sony α7R IV", "FE 24mm F1.4 GM", "24mm", "f/2.5", "1/400s", "ISO 3200"):
+            assert fact in text
+    assert rendered["stacked"].count("\n") == 1
+    assert rendered["shot_on"] == "Shot on Sony α7R IV, FE 24mm F1.4 GM. 24mm, f/2.5, 1/400s, ISO 3200."
+
+
+def test_a_style_needing_both_halves_falls_back_when_one_is_missing():
+    """Body known, exposure not: 'Shot on Sony α1. .' would be worse than no variety."""
+    gear_only = _post(camera_make="SONY", camera_model="ILCE-1", lens="FE 24mm F1.4 GM")
+    exposure_only = _post(focal_length=24.0, iso=800)
+    for style in caption_text.SHOT_INFO_STYLES:
+        assert caption_text.format_shot_info(gear_only, style) == "Sony α1 · FE 24mm F1.4 GM"
+        assert caption_text.format_shot_info(exposure_only, style) == "24mm · ISO 800"
+        assert caption_text.format_shot_info(_post(), style) == ""
+
+
+def test_description_template_wordings_split_on_a_dashed_line():
+    assert caption_text.split_variants("one wording only") == ["one wording only"]
+    assert caption_text.split_variants("a\n---\nb\nsecond line\n -----  \n\n---\nc") == \
+        ["a", "b\nsecond line", "c"]
+    assert caption_text.split_variants("{performer} - {venue} --- {date}") == \
+        ["{performer} - {venue} --- {date}"]
+    assert caption_text.split_variants(None) == []
+
+
+def test_every_seeded_wording_still_lets_the_title_drop():
+    """The title is dropped from a caption when the description restates it. A wording
+    that reordered the facts far enough to defeat that test would put the title back on
+    top and say everything twice."""
+    # The versions directory is not a package, so load the migration by path.
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0042_performance_wordings.py"
+    spec = spec_from_file_location("performance_wordings", path)
+    migration = module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    fields = dict(performer="Miss Nyxon - @missnyxon", event="Teaser 2026 - Sensualite",
+                  venue="House Of Blues", city="New Orleans", date="Jan 2026")
+    title = '{performer} performing at "{event}" at {venue} {city} / {date}'.format(**fields)
+    wordings = caption_text.split_variants(migration.WORDINGS)
+    assert len(wordings) == 6 and wordings[0] == migration.ORIGINAL
+    for wording in wordings:
+        for key in fields:
+            assert "{%s}" % key in wording, f"{wording!r} drops {key}"
+        assert caption_text.title_is_redundant(title, wording.format(**fields))

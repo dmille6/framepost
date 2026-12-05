@@ -780,12 +780,31 @@ def _build_caption_for(platform: str, post: Post, db) -> str:
     parts = []
     if title:
         parts.append(title)
-    if description:
-        parts.append(description)
-    if signature:
-        parts.append(signature)
-    if perf_mention:
-        parts.append(perf_mention)
+    if platform in VARIED_CAPTION_PLATFORMS and _caption_variety_enabled(db):
+        # Same blocks, same words; the footer order and the camera line's punctuation
+        # are picked per post so a profile doesn't read as one caption stamped out
+        # daily. Stable per post id — see caption_text.variety_pick for why.
+        order, shot_style = caption_text.footer_layout(post.id)
+        text = (post.description or "").strip()
+        if text:
+            parts.append(text)
+        blocks = {
+            "shot": (
+                caption_text.format_shot_info(post, shot_style)
+                if getattr(post, "include_exif", 0) and caption_text.wants_shot_info(platform)
+                else ""
+            ),
+            "signature": signature,
+            "mentions": perf_mention,
+        }
+        parts.extend(blocks[name] for name in order if blocks[name])
+    else:
+        if description:
+            parts.append(description)
+        if signature:
+            parts.append(signature)
+        if perf_mention:
+            parts.append(perf_mention)
     body = "\n\n".join(parts)
     # Hashtag block at the bottom, IG-style (works on Pixelfed too). We de-dupe so
     # #roxielarouge doesn't appear twice if the user also typed it as a manual tag.
@@ -832,6 +851,19 @@ def _build_caption_for(platform: str, post: Post, db) -> str:
     if hashtags:
         body = f"{body}\n\n{' '.join(hashtags)}".strip()
     return body
+
+
+# Where the footer layout varies per post. Instagram only: it is the one profile people
+# scroll as a grid of captions, and Pixelfed's exact layout is pinned by its tests.
+VARIED_CAPTION_PLATFORMS = frozenset({"instagram"})
+
+
+def _caption_variety_enabled(db) -> bool:
+    """Settings → Platforms → Instagram → 'Vary the caption layout'. Defaults ON."""
+    row = db.execute(
+        select(AppConfig).where(AppConfig.key == "caption_variety")
+    ).scalar_one_or_none()
+    return (row.value if row and row.value else "true").lower() == "true"
 
 
 def _collabs_enabled(db) -> bool:

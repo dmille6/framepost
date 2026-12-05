@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { listTitleTemplates } from "../api/client";
 import { useBackdropDismiss, useModalLayer } from "../hooks/useModalDismiss";
+import { splitVariants, uniqueTexts } from "../lib/templateVariants";
 
 type Props = {
   initialTitle?: string | null;
@@ -14,7 +15,14 @@ type Props = {
    *  — on purpose or not — and reopening it returns to the same half-filled form. */
   draftKey?: string;
   onCancel: () => void;
-  onApply: (next: { title: string; description: string | null }) => void;
+  /** `descriptionVariants` is every wording the template offers, filled in — more than
+   *  one only when the template has alternates. A caller titling several photos at once
+   *  deals them out so the batch doesn't share a single sentence. */
+  onApply: (next: {
+    title: string;
+    description: string | null;
+    descriptionVariants: string[];
+  }) => void;
 };
 
 const LS_KEY = "framepost.title_template_values.v1";
@@ -91,8 +99,10 @@ function renderTemplate(template: string, values: Record<string, string>): strin
   // an empty quoted phrase, trailing punctuation. Tidy so the result reads written.
   return filled
     .replace(/""/g, "")
-    .replace(/\s{2,}/g, " ")
-    .replace(/\s+([,.;:!?])/g, "$1")
+    // Spaces only: a wording may break onto a second line on purpose.
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+([,.;:!?])/g, "$1")
+    .replace(/[ \t]*\n\s*/g, "\n")
     .replace(/([-–—/|·])\s*([-–—/|·])/g, "$1")
     .replace(/^[\s,.;:\-–—/|·]+/, "")
     .replace(/[\s,;:\-–—/|·]+$/, "")
@@ -122,6 +132,9 @@ export default function ApplyTemplateDialog({
   const [selectedId, setSelectedId] = useState<string | null>(remembered?.templateId ?? null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [includeDescription, setIncludeDescription] = useState(true);
+  // Which of the template's wordings is showing. Re-rolled whenever a template is
+  // picked, so the first wording isn't the one every post ends up with.
+  const [variantRoll, setVariantRoll] = useState(0);
 
   const selected = useMemo(
     () => templates.find((t) => t.id === selectedId) ?? null,
@@ -153,6 +166,7 @@ export default function ApplyTemplateDialog({
       setValues({});
       return;
     }
+    setVariantRoll(Math.floor(Math.random() * 1000));
     const stored = loadStored()[selected.id] ?? {};
     const typed = (draftKey ? unapplied.get(draftKey)?.values[selected.id] : undefined) ?? {};
     const initial: Record<string, string> = {};
@@ -172,10 +186,9 @@ export default function ApplyTemplateDialog({
   const backdrop = useBackdropDismiss(onCancel);
 
   const titlePreview = selected ? renderTemplate(selected.title_template, values) : "";
-  const descPreview =
-    selected && selected.description_template
-      ? renderTemplate(selected.description_template, values)
-      : "";
+  const wordings = selected ? splitVariants(selected.description_template) : [];
+  const wordingIndex = wordings.length ? variantRoll % wordings.length : 0;
+  const descPreview = wordings.length ? renderTemplate(wordings[wordingIndex], values) : "";
 
   // Optional fields must not block Apply — the Landscape template ships one labelled
   // "(optional)", which left the button permanently greyed out.
@@ -195,6 +208,9 @@ export default function ApplyTemplateDialog({
     onApply({
       title: titlePreview,
       description: includeDescription && descPreview ? descPreview : null,
+      descriptionVariants: includeDescription
+        ? uniqueTexts(wordings.map((w) => renderTemplate(w, values)))
+        : [],
     });
   }
 
@@ -231,7 +247,7 @@ export default function ApplyTemplateDialog({
               Apply title template
             </div>
             <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 2 }}>
-              Fills title{selected?.description_template ? " + description" : ""} for this post. Existing values are replaced.
+              Fills title{wordings.length ? " + description" : ""} for this post. Existing values are replaced.
             </div>
           </div>
           <button
@@ -322,7 +338,7 @@ export default function ApplyTemplateDialog({
                 </label>
               ))}
 
-              {selected?.description_template && (
+              {wordings.length > 0 && (
                 <label
                   style={{
                     display: "inline-flex",
@@ -362,7 +378,34 @@ export default function ApplyTemplateDialog({
                     {titlePreview || <span style={{ color: "var(--text-fade)" }}>(empty)</span>}
                   </div>
                   {includeDescription && descPreview && (
-                    <div style={{ fontSize: 12, color: "var(--text-dim)" }}>{descPreview}</div>
+                    // pre-line: a wording may put the venue or the date on its own line.
+                    <div style={{ fontSize: 12, color: "var(--text-dim)", whiteSpace: "pre-line" }}>
+                      {descPreview}
+                    </div>
+                  )}
+                  {includeDescription && wordings.length > 1 && (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        fontSize: 11,
+                        color: "var(--text-fade)",
+                      }}
+                    >
+                      <span>
+                        Wording {wordingIndex + 1} of {wordings.length}
+                      </span>
+                      <button
+                        type="button"
+                        className="fp-btn-ghost"
+                        onClick={() => setVariantRoll((n) => n + 1)}
+                        style={{ padding: "2px 8px", fontSize: 11 }}
+                        title="Show the template's next wording"
+                      >
+                        Try another
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

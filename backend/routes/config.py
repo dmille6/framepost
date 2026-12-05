@@ -236,6 +236,9 @@ _EDITABLE: dict[str, Any] = {
     "studio_name": _v_str(max_len=120),
     "instagram_signature": _v_str(max_len=500),
     "instagram_collabs": _v_bool,
+    # Vary the footer order and camera-line style per post. Missing = on. Read by
+    # scheduler._caption_variety_enabled.
+    "caption_variety": _v_bool,
     # What a NEW reel is created as: "off" (ordinary reel), or a Trial Reel with Meta's
     # graduation_strategy. Missing = off. Read by routes/reels.default_trial_graduation.
     "reel_trial_default": _v_enum({"off", "SS_PERFORMANCE", "MANUAL"}),

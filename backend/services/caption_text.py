@@ -6,6 +6,7 @@ The rules that must agree across all of them live here.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 
 _WORD_RE = re.compile(r"[0-9a-z@_']+")
@@ -91,25 +92,45 @@ def format_camera_name(post) -> str:
     return model
 
 
-def format_shot_info(post) -> str:
-    """One-line camera/lens/exposure summary. Empty when nothing is known."""
-    parts: list[str] = []
+# How the camera line is written. "line" is the original and the only one the other
+# platforms ever see; the rest exist so Instagram captions don't all end in the same
+# dot-separated strip. Every style carries the same facts in the same order of trust —
+# only the punctuation and the line break move.
+SHOT_INFO_STYLES = ("line", "stacked", "dash", "shot_on")
+
+
+def format_shot_info(post, style: str = "line") -> str:
+    """Camera/lens/exposure summary. Empty when nothing is known.
+
+    A style that needs both halves (gear and exposure) falls back to the plain line
+    when one is missing, so a post with a body but no exposure data never comes out as
+    half a sentence."""
+    gear: list[str] = []
     body = format_camera_name(post)
     if body:
-        parts.append(body)
+        gear.append(body)
     lens = (post.lens or "").strip()
     if lens:
-        parts.append(lens)
+        gear.append(lens)
+    exposure: list[str] = []
     if post.focal_length:
-        parts.append(f"{post.focal_length:g}mm")
+        exposure.append(f"{post.focal_length:g}mm")
     if post.aperture:
-        parts.append(f"f/{post.aperture:g}")
+        exposure.append(f"f/{post.aperture:g}")
     shutter = (post.shutter_speed or "").strip()
     if shutter:
-        parts.append(shutter if shutter.endswith("s") else f"{shutter}s")
+        exposure.append(shutter if shutter.endswith("s") else f"{shutter}s")
     if post.iso:
-        parts.append(f"ISO {post.iso}")
-    return " · ".join(parts)
+        exposure.append(f"ISO {post.iso}")
+
+    if gear and exposure:
+        if style == "stacked":
+            return f"{' · '.join(gear)}\n{' · '.join(exposure)}"
+        if style == "dash":
+            return f"{', '.join(gear)} — {', '.join(exposure)}"
+        if style == "shot_on":
+            return f"Shot on {', '.join(gear)}. {', '.join(exposure)}."
+    return " · ".join(gear + exposure)
 
 
 # Platforms that should NOT carry the shot-info line, and why:
@@ -149,3 +170,56 @@ def description_with_shot_info(post) -> str:
     if not shot:
         return description
     return f"{description}\n\n{shot}" if description else shot
+
+
+# --- caption variety -----------------------------------------------------------------
+#
+# Every Instagram caption used to leave in one shape: description, camera line,
+# signature, mentions, hashtags, each a paragraph, always in that order. Read one and it
+# is a caption; scroll a profile and it is a form letter. Nothing here changes what a
+# caption SAYS — the same blocks, the same words — only the order the footer blocks
+# arrive in and how the camera line is punctuated.
+
+# Order of the blocks between the description (always first: it is the only part shown
+# before "more") and the hashtags (always last). The first is the original layout.
+FOOTER_ORDERS = (
+    ("shot", "signature", "mentions"),
+    ("shot", "mentions", "signature"),
+    ("mentions", "signature", "shot"),
+    ("signature", "mentions", "shot"),
+)
+
+
+def variety_pick(seed: str, salt: str, count: int) -> int:
+    """A stable choice in range(count) for this seed.
+
+    Deliberately not random(): the caption is rebuilt on every retry, and the Instagram
+    container checkpoint fingerprints it — a caption that reshuffled between attempts
+    would look like an edit and throw away an uploaded container. Not hash() either,
+    which is salted per process, so the worker and the backend would disagree. Keyed on
+    the post id, a post has one layout for life and a different one from its neighbours.
+    """
+    if count <= 1:
+        return 0
+    digest = hashlib.sha256(f"{salt}:{seed}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") % count
+
+
+def footer_layout(seed: str) -> tuple[tuple[str, ...], str]:
+    """(block order, shot-info style) for the post with this id."""
+    return (
+        FOOTER_ORDERS[variety_pick(seed, "footer-order", len(FOOTER_ORDERS))],
+        SHOT_INFO_STYLES[variety_pick(seed, "shot-style", len(SHOT_INFO_STYLES))],
+    )
+
+
+# --- template wordings ---------------------------------------------------------------
+
+_VARIANT_SEPARATOR = re.compile(r"^[ \t]*-{3,}[ \t]*$", re.MULTILINE)
+
+
+def split_variants(template: str | None) -> list[str]:
+    """A description template may hold several wordings, separated by a line of three
+    or more dashes. One wording — the common case, and every template written before
+    this existed — comes back as a single-item list."""
+    return [part.strip() for part in _VARIANT_SEPARATOR.split(template or "") if part.strip()]

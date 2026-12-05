@@ -80,6 +80,7 @@ export function harness(path, { api = {}, queries = {}, imports = {}, queryClien
     if (name === '../lib/draftAutosave') return compile('../src/lib/draftAutosave.ts');
     if (name === '../hooks/useModalDismiss') return modalDismiss ??= compile('../src/hooks/useModalDismiss.ts', load);
     if (name === '../lib/scheduleNav') return compile('../src/lib/scheduleNav.ts');
+    if (name === '../lib/templateVariants') return compile('../src/lib/templateVariants.ts');
     if (name === '../api/client') return { ApiError: Error, thumbnailUrl: id => id, ...api };
     if (name.startsWith('./')) return { __esModule: true, default: name.slice(2), ...imports[name] };
     return require(name);
