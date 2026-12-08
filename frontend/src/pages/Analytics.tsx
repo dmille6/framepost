@@ -6,6 +6,8 @@ import {
   fetchAnalyticsOverview,
   fetchCollabLift,
   type CollabLift,
+  fetchFlickrVisibility,
+  type FlickrVisibility,
   fetchLeaderboard,
   fetchPlatformSummaries,
   fetchTopPostsV2,
@@ -45,6 +47,10 @@ export default function Analytics() {
   });
   // Lift only makes sense at a fixed post age, so fall back to 7d when the page is
   // showing lifetime numbers.
+  const { data: flickrVis } = useQuery({
+    queryKey: ["flickr-visibility", window_],
+    queryFn: () => fetchFlickrVisibility(window_),
+  });
   const { data: collab } = useQuery({
     queryKey: ["collab-lift", window_],
     queryFn: () => fetchCollabLift(window_ && window_ !== "lifetime" ? window_ : "7d"),
@@ -267,6 +273,7 @@ export default function Analytics() {
         {/* ---- Instagram audience ---------------------------------------------- */}
         {trend.length > 0 && <AccountTrendCard points={trend} />}
         {collab && collab.collab_posts > 0 && <CollabLiftCard data={collab} />}
+        {flickrVis && flickrVis.groups.length > 0 && <FlickrVisibilityCard data={flickrVis} />}
 
         {overview && (
           <div className="fp-card" style={{ marginBottom: 16 }}>
@@ -651,6 +658,48 @@ function AccountTrendCard({ points }: { points: AccountPoint[] }) {
   );
 }
 
+
+function FlickrVisibilityCard({ data }: { data: FlickrVisibility }) {
+  const hidden = (data.counts.moderate ?? 0) + (data.counts.restricted ?? 0);
+  const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
+  return (
+    <div className="fp-card" style={{ marginBottom: 16 }}>
+      <CardHeader
+        title="Flickr visibility"
+        subtitle={`Flickr rates ${hidden} of ${total} uploads above safe. Those are hidden from logged-out visitors and from your public photostream.`}
+      />
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+          <thead>
+            <tr>
+              {["Flickr rating", "Posts", "Median views", "Median faves"].map((h, i) => (
+                <th key={h} style={{ textAlign: i === 0 ? "left" : "right", padding: "6px 10px", fontSize: 10.5, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--text-fade)", borderBottom: "0.5px solid var(--border)" }}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {data.groups.map((g) => (
+              <tr key={g.level}>
+                <td style={{ padding: "8px 10px", borderBottom: "0.5px solid var(--border)", fontWeight: 500, textTransform: "capitalize" }}>
+                  {g.level}
+                  {g.low_sample && (
+                    <span title="Fewer than 5 posts — treat as provisional" style={{ marginLeft: 6, fontSize: 10, color: "var(--amber, #e0b268)" }}>· thin data</span>
+                  )}
+                </td>
+                <Num v={g.posts} />
+                <Num v={g.median_views} strong />
+                <Num v={g.median_faves} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div style={{ marginTop: 8, fontSize: 11.5, color: "var(--text-fade)" }}>
+        Compared at {data.window === "lifetime" ? "each post's current total, so older posts have had longer" : `${data.window} after posting`}.
+      </div>
+    </div>
+  );
+}
 
 function CollabLiftCard({ data }: { data: CollabLift }) {
   const overall =

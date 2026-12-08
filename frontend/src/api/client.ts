@@ -633,6 +633,8 @@ export type HistoryPost = {
   posted_at: string | null;
   flickr_photo_id: string | null;
   flickr_url: string | null;
+  // Flickr's own rating: 0 safe, 1 moderate, 2 restricted. Above 0 is hidden logged-out.
+  flickr_safety_level?: number | null;
   error_message: string | null;
   retry_count: number;
   posted_to_instagram_at: string | null;
@@ -1575,6 +1577,17 @@ export type CollabLift = {
   min_sample: number;
   performers: CollabLiftRow[];
 };
+
+export type FlickrVisibility = {
+  window: string;
+  counts: Record<string, number>;
+  groups: { level: string; posts: number; median_views: number | null; median_faves: number | null; low_sample: boolean }[];
+};
+
+export const fetchFlickrVisibility = (window: string | null) =>
+  apiFetch<FlickrVisibility>(
+    `/api/analytics/flickr-visibility${window && window !== "lifetime" ? `?window=${window}` : ""}`,
+  );
 
 export const fetchCollabLift = (window: string = "7d") =>
   apiFetch<CollabLift>(`/api/analytics/collab-lift?window=${encodeURIComponent(window)}`);

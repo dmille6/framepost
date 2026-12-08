@@ -497,6 +497,17 @@ def collab_lift(
     return ac.collab_lift(db, window=window)
 
 
+@router.get("/flickr-visibility")
+def flickr_visibility(
+    window: str | None = Query(None, pattern="^(24h|48h|7d)$"),
+    db: Session = Depends(get_session),
+    _user: User = Depends(current_user),
+):
+    """Flickr uploads by the rating Flickr holds for them, with views compared at one
+    age. Anything rated above safe is hidden from logged-out visitors."""
+    return ac.flickr_visibility(db, window=window)
+
+
 @router.get("/distribution")
 def distribution(
     platform: str = Query("instagram"),

@@ -275,6 +275,36 @@ def summarize(samples: list[Sample]) -> dict[str, Any]:
     }
 
 
+def flickr_visibility(db: Session, *, window: str | None = None) -> dict[str, Any]:
+    """Flickr uploads split by the rating Flickr gave them.
+
+    `counts` covers every uploaded photo. `groups` compares views and faves at the
+    chosen age, because a photo rated above safe is hidden from logged-out visitors and
+    pooling the two would blur what either group does.
+    """
+    names = {0: "safe", 1: "moderate", 2: "restricted", None: "unknown"}
+    counts: dict[str, int] = {}
+    for level in db.execute(
+        select(Post.flickr_safety_level).where(Post.flickr_photo_id.is_not(None))
+    ).scalars():
+        key = names.get(level, "unknown")
+        counts[key] = counts.get(key, 0) + 1
+    samples = collect_samples(db, platform="flickr", window=window)
+    groups = []
+    for level in (0, 1, 2):
+        subset = [s for s in samples if s.post.flickr_safety_level == level]
+        if not subset:
+            continue
+        groups.append({
+            "level": names[level],
+            "posts": len(subset),
+            "median_views": _median(s.views for s in subset),
+            "median_faves": _median(s.likes for s in subset),
+            "low_sample": len(subset) < MIN_SAMPLE,
+        })
+    return {"window": window or "lifetime", "counts": counts, "groups": groups}
+
+
 def followers_near(db: Session, platform: str, when: datetime) -> int | None:
     """Follower count sampled closest to `when` — never today's number for an old
     post, which would understate how well early posts did against a smaller audience."""

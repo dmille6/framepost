@@ -81,6 +81,7 @@ class PostOut(BaseModel):
     sha256: str | None
     privacy: str | None
     safety_level: str | None
+    flickr_safety_level: int | None = None
     content_type: str | None
     status: str
     scheduled_at: datetime | None = None

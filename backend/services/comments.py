@@ -26,6 +26,7 @@ from crypto import decrypt_token
 from models import AccountStat, EngagementSnapshot, FlickrEngagement, PlatformCredential, Post, PostComment, PostLike, PostPlatform
 from services.platforms import bluesky as bluesky_svc
 from services.platforms import flickr
+from services import events
 from services.platforms import pinterest as pinterest_svc
 from services.platforms import tumblr as tumblr_svc
 
@@ -133,6 +134,57 @@ def _snapshot(
 # to be written to flickr_engagement (separate table, kept for analytics back-compat).
 # -----------------------------------------------------------------------------
 
+_FLICKR_LEVELS = {"safe": 0, "moderate": 1, "restricted": 2}
+FLICKR_LEVEL_NAMES = {0: "safe", 1: "moderate", 2: "restricted"}
+
+
+def note_flickr_safety(db: Session, post: Post, photo_el) -> bool:
+    """Record the safety level Flickr holds for this photo, from a getInfo <photo>.
+
+    Flickr re-rates uploads after the fact, and anything above safe is hidden from
+    logged-out visitors. Returns True, and leaves a timeline event, when the level is
+    news: it moved since the last reading, or the first reading already differs from
+    what the upload asked for.
+    """
+    raw = photo_el.get("safety_level") if photo_el is not None else None
+    if raw is None or not str(raw).isdigit():
+        return False
+    level = int(raw)
+    previous = post.flickr_safety_level
+    asked = _FLICKR_LEVELS.get(post.safety_level or "safe", 0)
+    changed = level != previous if previous is not None else level != asked
+    post.flickr_safety_level = level
+    post.flickr_safety_checked_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    if changed:
+        events.log_event(
+            db, post_id=post.id, event_type="flickr_rerated", actor="worker",
+            details={
+                "from": FLICKR_LEVEL_NAMES.get(previous if previous is not None else asked),
+                "to": FLICKR_LEVEL_NAMES.get(level, str(level)),
+            },
+        )
+    return changed
+
+
+def refresh_flickr_safety(db: Session) -> dict[str, int]:
+    """Read Flickr's rating for every uploaded photo, not just the recent ones the
+    engagement sync visits. One getInfo per photo; meant for a backfill or a manual
+    re-check, not a schedule."""
+    out = {"checked": 0, "changed": 0, "errors": 0}
+    posts = db.execute(select(Post).where(Post.flickr_photo_id.is_not(None))).scalars().all()
+    for p in posts:
+        try:
+            info = flickr.rest_call(db, "flickr.photos.getInfo", photo_id=p.flickr_photo_id)
+            out["changed"] += note_flickr_safety(db, p, info.find("photo"))
+            out["checked"] += 1
+            db.commit()
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            log.warning("flickr safety check failed for %s: %s", p.id[:8], e)
+            out["errors"] += 1
+    return out
+
+
 def _sync_flickr(db: Session, posts: list[Post]) -> dict[str, int]:
     summary = {"sampled": 0, "comments_new": 0, "likes_new": 0, "errors": 0}
     for p in posts:
@@ -142,6 +194,7 @@ def _sync_flickr(db: Session, posts: list[Post]) -> dict[str, int]:
             # Engagement counts (also written to flickr_engagement for analytics back-compat).
             info = flickr.rest_call(db, "flickr.photos.getInfo", photo_id=p.flickr_photo_id)
             photo_el = info.find("photo")
+            note_flickr_safety(db, p, photo_el)
             views = int(photo_el.get("views") or 0) if photo_el is not None else 0
             comments_count_el = photo_el.find("comments") if photo_el is not None else None
             comments_count = (

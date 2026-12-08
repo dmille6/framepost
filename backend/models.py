@@ -75,6 +75,10 @@ class Post(Base):
     # Instagram readings out (see analytics_core.collect_samples). Other platforms'
     # readings are unaffected; a Meta boost does not touch Bluesky or Flickr.
     ig_boosted_at = Column(DateTime)
+    # What Flickr currently rates the photo (0 safe, 1 moderate, 2 restricted), as
+    # opposed to safety_level, which is what the upload asked for. See migration 0043.
+    flickr_safety_level = Column(Integer)
+    flickr_safety_checked_at = Column(DateTime)
     reddit_posted_at = Column(DateTime)
     target_platforms = Column(Text)  # JSON list, null = use defaults
     # Structured context fields (0014). venue_id is a lightweight entity (like performer);

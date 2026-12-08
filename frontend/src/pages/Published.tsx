@@ -286,6 +286,14 @@ function DetailModal({ post, onClose }: { post: HistoryPost; onClose: () => void
                     View on Flickr ↗
                   </a>
                 )}
+                {!!post.flickr_safety_level && (
+                  <span
+                    title="Flickr rated this photo above safe. Logged-out visitors are asked to sign in, and it is left out of your public photostream."
+                    style={{ fontSize: 12, color: "var(--amber, #e0b268)" }}
+                  >
+                    Flickr: {post.flickr_safety_level === 2 ? "restricted" : "moderate"} · sign-in to view
+                  </span>
+                )}
               </div>
             </div>
             <div style={{ fontSize: 12, color: "var(--text-dim)", display: "grid", gap: 2 }}>
