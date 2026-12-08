@@ -265,6 +265,7 @@ def summarize(samples: list[Sample]) -> dict[str, Any]:
         "median_comments": _median(s.comments for s in samples),
         "median_reach": _median(s.reach for s in samples),
         "median_views": _median(s.views for s in samples),
+        "median_reposts": _median(s.reposts for s in samples),
         "saves_per_1k": _median(s.rate("saves") for s in samples),
         "shares_per_1k": _median(s.rate("shares") for s in samples),
         "comments_per_1k": _median(s.rate("comments") for s in samples),

@@ -311,6 +311,7 @@ class PlatformSummary(BaseModel):
     median_comments: float | None
     median_reach: float | None
     median_views: float | None
+    median_reposts: float | None = None
     saves_per_1k: float | None
     shares_per_1k: float | None
     comments_per_1k: float | None
@@ -472,6 +473,7 @@ def top_posts_v2(
             "quality": round(s.quality, 1),
             "likes": s.likes, "comments": s.comments,
             "views": s.views or None, "reach": s.reach,
+            "reposts": s.reposts,
             "saves": s.saves, "shares": s.shares,
             "profile_visits": s.profile_visits, "follows": s.follows,
             "saves_per_1k": s.rate("saves"),

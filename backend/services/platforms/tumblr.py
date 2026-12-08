@@ -441,6 +441,16 @@ def post_photos(
     return {"remote_id": post_id, "url": f"https://www.tumblr.com/{blog}/{post_id}"}
 
 
+def fetch_followers(db: Session) -> int | None:
+    """Follower count of the posting blog, from the account's own blog list."""
+    row = _load_credential(db)
+    blog = _blog(row)
+    for b in _blogs_from(_fetch_user(_refresh_if_needed(db, row))):
+        if b["name"] == blog and b["followers"] is not None:
+            return int(b["followers"])
+    return None
+
+
 # --- engagement ----------------------------------------------------------------------
 
 def fetch_notes(db: Session, post_id: str) -> dict[str, int] | None:

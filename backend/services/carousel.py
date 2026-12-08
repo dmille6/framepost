@@ -31,7 +31,10 @@ from services.platforms import instagram
 # truncated: the caption and hashtags on the root, continuations replying to it. Losing
 # frames silently is worse than an extra post, and three top-level posts carrying the
 # same caption would read as bot output on a chronological feed.
-CAROUSEL_PLATFORMS = frozenset({"instagram", "bluesky", "pixelfed"})
+#
+# Tumblr takes the whole set as one photoset. It must be listed here: a platform left
+# out has every member published as a post of its own, alongside the lead's photoset.
+CAROUSEL_PLATFORMS = frozenset({"instagram", "bluesky", "pixelfed", "tumblr"})
 
 # post_platforms.status for a member's Instagram row. The row exists only to hold that
 # frame's staging id so ensure_staged() works unchanged; it is never published on its

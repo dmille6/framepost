@@ -131,7 +131,7 @@ export default function Analytics() {
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 620 }}>
               <thead>
                 <tr>
-                  {["Platform", "Posts", "Median score", "Likes", "Comments", "Reach", "Saves/1k", "Visits/1k"].map((h, i) => (
+                  {["Platform", "Posts", "Median score", "Likes", "Comments", "Reposts", "Reach", "Saves/1k", "Visits/1k"].map((h, i) => (
                     <th key={h} style={{ textAlign: i === 0 ? "left" : "right", padding: "6px 10px", fontSize: 10.5, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--text-fade)", borderBottom: "0.5px solid var(--border)" }}>{h}</th>
                   ))}
                 </tr>
@@ -151,6 +151,7 @@ export default function Analytics() {
                     <Num v={p.median_quality} strong />
                     <Num v={p.median_likes} />
                     <Num v={p.median_comments} />
+                    <Num v={p.median_reposts ?? null} />
                     <Num v={p.median_reach} />
                     <Num v={p.saves_per_1k} />
                     <Num v={p.visits_per_1k} />
@@ -233,7 +234,7 @@ export default function Analytics() {
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 660 }}>
                 <thead>
                   <tr>
-                    {["Post", "Platform", "Score", "Likes", "Comments", "Reach", "Saves", "Visits"].map((h, i) => (
+                    {["Post", "Platform", "Score", "Likes", "Comments", "Reposts", "Reach", "Saves", "Visits"].map((h, i) => (
                       <th key={h} style={{ textAlign: i < 2 ? "left" : "right", padding: "6px 10px", fontSize: 10.5, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--text-fade)", borderBottom: "0.5px solid var(--border)" }}>{h}</th>
                     ))}
                   </tr>
@@ -251,6 +252,7 @@ export default function Analytics() {
                       <Num v={p.quality} strong />
                       <Num v={p.likes} />
                       <Num v={p.comments} />
+                      <Num v={p.reposts ?? null} />
                       <Num v={p.reach} />
                       <Num v={p.saves} />
                       <Num v={p.profile_visits} />

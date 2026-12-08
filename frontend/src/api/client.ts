@@ -1170,6 +1170,7 @@ export type PlatformSummary = {
   median_comments: number | null;
   median_reach: number | null;
   median_views: number | null;
+  median_reposts?: number | null;
   saves_per_1k: number | null;
   shares_per_1k: number | null;
   comments_per_1k: number | null;
@@ -1210,6 +1211,7 @@ export type TopPostV2 = {
   comments: number;
   views: number | null;
   reach: number | null;
+  reposts?: number | null;
   saves: number | null;
   shares: number | null;
   profile_visits: number | null;

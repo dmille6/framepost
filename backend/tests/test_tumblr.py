@@ -304,3 +304,39 @@ def test_a_flickr_that_cannot_be_asked_leaves_the_link_alone(db, monkeypatch):
     from services.platforms import flickr
     monkeypatch.setattr(flickr, "rest_call", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
     assert flickr.public_url(db, "https://www.flickr.com/photos/me/5/") == "https://www.flickr.com/photos/me/5/"
+
+
+# --- analytics -----------------------------------------------------------------------
+
+def test_tumblr_is_a_carousel_platform_so_members_are_not_posted_one_by_one():
+    from services import carousel
+    assert "tumblr" in carousel.CAROUSEL_PLATFORMS
+
+
+def test_follower_count_is_recorded_once_per_day(db, monkeypatch):
+    from models import AccountStat
+    _cred(db)
+    user = {"response": {"user": {"name": "d", "blogs": [
+        {"name": "stageblog", "url": "u", "primary": True, "followers": 12}]}}}
+    monkeypatch.setattr(tumblr, "_client", _Recorder({"/user/info": _Resp(200, user)}))
+    assert comments_svc.sync_tumblr_account_stats(db) == {"followers": 12}
+    user["response"]["user"]["blogs"][0]["followers"] = 15
+    comments_svc.sync_tumblr_account_stats(db)
+    (row,) = db.query(AccountStat).filter_by(platform="tumblr").all()
+    assert row.followers == 15
+
+
+def test_tumblr_samples_score_reblogs_and_report_a_median(db):
+    from services import analytics_core as ac
+    cred = _cred(db)
+    posted = (datetime.now(timezone.utc) - timedelta(days=2)).replace(tzinfo=None)
+    post = Post(id=uuid.uuid4().hex, status="posted", posted_at=posted)
+    db.add(post)
+    db.add(PostPlatform(post_id=post.id, platform_id=cred.id, status="posted",
+                        remote_id="1", posted_at=posted))
+    db.add(EngagementSnapshot(post_id=post.id, platform="tumblr", sampled_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                              views=0, likes=4, comments_count=1, reposts=2))
+    db.commit()
+    (s,) = ac.collect_samples(db, platform="tumblr")
+    assert s.quality == 4 + 2 * 3 + 1 * 3
+    assert ac.summarize([s])["median_reposts"] == 2

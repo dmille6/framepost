@@ -788,6 +788,7 @@ def sync_all(db: Session, *, lookback_days: int = DEFAULT_LOOKBACK_DAYS) -> dict
         ("instagram_account", lambda: sync_instagram_account_stats(db)),
         ("pinterest", lambda: _sync_pinterest(db, pinterest_targets)),
         ("tumblr", lambda: _sync_tumblr(db, tumblr_targets)),
+        ("tumblr_account", lambda: sync_tumblr_account_stats(db)),
     ]
     for name, run in stages:
         try:
@@ -826,6 +827,37 @@ def _sync_tumblr(db: Session, post_platforms: list[tuple[PostPlatform, PlatformC
             log.warning("tumblr sync failed for %s: %s", pp.post_id[:8], e)
             summary["errors"] += 1
     return summary
+
+
+def sync_tumblr_account_stats(db: Session) -> dict[str, Any]:
+    """Daily follower count for the Tumblr blog. One row per day, updated in place.
+    Followers is the only audience number Tumblr's API gives."""
+    cred = db.execute(
+        select(PlatformCredential).where(PlatformCredential.platform == "tumblr")
+    ).scalar_one_or_none()
+    if not cred or not cred.access_token:
+        return {"skipped": "not connected"}
+    try:
+        followers = tumblr_svc.fetch_followers(db)
+        if followers is None:
+            return {"skipped": "no follower count"}
+        today = datetime.now(timezone.utc).date()
+        row = db.execute(
+            select(AccountStat).where(
+                AccountStat.platform == "tumblr", AccountStat.stat_date == today
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            row = AccountStat(platform="tumblr", stat_date=today)
+            db.add(row)
+        row.followers = followers
+        row.sampled_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.commit()
+        return {"followers": followers}
+    except Exception as e:  # noqa: BLE001 — audience stats are never worth failing a sync
+        log.warning("tumblr account stats failed: %s", e)
+        db.rollback()
+        return {"error": redact.clip(str(e), 160)}
 
 
 def sync_instagram_reels(db: Session, *, lookback_days: int = DEFAULT_LOOKBACK_DAYS) -> dict[str, int]:
