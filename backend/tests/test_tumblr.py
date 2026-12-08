@@ -1,0 +1,260 @@
+"""Tumblr: the NPF multipart body, tags as a field, rotating refresh tokens, connect,
+and note counts in the engagement sync.
+
+No network: tumblr._client is replaced with a recorder that answers by path.
+"""
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from crypto import decrypt_token, encrypt_token
+from models import EngagementSnapshot, PlatformCredential, Post, PostPlatform
+from services import comments as comments_svc
+from services import publish_errors, scheduler
+from services.platforms import credentials, tumblr
+
+
+@pytest.fixture(autouse=True)
+def _keys(monkeypatch):
+    from cryptography.fernet import Fernet
+    from config import settings
+    monkeypatch.setattr(settings, "token_encryption_key", Fernet.generate_key().decode())
+    monkeypatch.setattr(settings, "tumblr_consumer_key", "ck")
+    monkeypatch.setattr(settings, "tumblr_consumer_secret", "cs")
+
+
+class _Resp:
+    def __init__(self, status_code=200, payload=None):
+        self.status_code = status_code
+        self._payload = payload if payload is not None else {}
+        self.text = json.dumps(self._payload)
+
+    def json(self):
+        return self._payload
+
+
+class _Recorder:
+    """httpx stand-in. `routes` maps a URL suffix to a response or a callable(kw)."""
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.calls: list[tuple[str, str, dict]] = []
+
+    def __call__(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def _answer(self, method, url, kw):
+        self.calls.append((method, url, kw))
+        for suffix, resp in self.routes.items():
+            if url.endswith(suffix):
+                return resp(kw) if callable(resp) else resp
+        raise AssertionError(f"unexpected {method} {url}")
+
+    def get(self, url, **kw):
+        return self._answer("GET", url, kw)
+
+    def post(self, url, **kw):
+        return self._answer("POST", url, kw)
+
+
+def _cred(db, *, expires_in=timedelta(hours=1), refresh="r1", extra=None) -> PlatformCredential:
+    c = PlatformCredential(
+        id=uuid.uuid4().hex, platform="tumblr", account_name="stageblog",
+        access_token=encrypt_token("a1"),
+        refresh_token=encrypt_token(refresh) if refresh else None,
+        token_expires=(datetime.now(timezone.utc) + expires_in).replace(tzinfo=None),
+        extra_json=json.dumps(extra or {"blog": "stageblog", "post_state": "published"}),
+    )
+    db.add(c)
+    db.commit()
+    return c
+
+
+def _jpeg(tmp_path, name="a.jpg"):
+    p = tmp_path / name
+    p.write_bytes(b"\xff\xd8jpegbytes")
+    return p
+
+
+# --- caption → body + tags -----------------------------------------------------------
+
+def test_trailing_hashtag_paragraph_becomes_tags():
+    body, tags = scheduler._split_hashtag_block("Title\n\nA line.\n\n#burlesque #neworleans")
+    assert body == "Title\n\nA line."
+    assert tags == ["burlesque", "neworleans"]
+
+
+def test_caption_without_a_hashtag_paragraph_is_untouched():
+    assert scheduler._split_hashtag_block("Title\n\nShot at #venue tonight") == (
+        "Title\n\nShot at #venue tonight", [])
+    assert scheduler._split_hashtag_block("#only #tags") == ("", ["only", "tags"])
+
+
+def test_tags_are_cleaned_and_deduped():
+    assert tumblr.clean_tags(["#Burlesque", "burlesque", "new, orleans", " "]) == [
+        "Burlesque", "new  orleans"]
+
+
+def test_npf_has_one_image_block_per_frame_then_text_paragraphs():
+    content = tumblr.build_npf(
+        [("image-0", "image/jpeg", "alt one"), ("image-1", "image/png", None)],
+        "First para.\n\nSecond para.",
+    )
+    assert [b["type"] for b in content] == ["image", "image", "text", "text"]
+    assert content[0]["media"] == [{"type": "image/jpeg", "identifier": "image-0"}]
+    assert content[0]["alt_text"] == "alt one"
+    assert "alt_text" not in content[1]
+    assert content[3]["text"] == "Second para."
+
+
+# --- posting -------------------------------------------------------------------------
+
+def test_post_sends_json_part_plus_one_file_part_per_frame(db, monkeypatch, tmp_path):
+    _cred(db)
+    rec = _Recorder({"/blog/stageblog/posts": _Resp(201, {"response": {"id": "777"}})})
+    monkeypatch.setattr(tumblr, "_client", rec)
+
+    out = tumblr.post_photos(
+        db, frames=[(_jpeg(tmp_path), "alt a"), (_jpeg(tmp_path, "b.jpg"), None)],
+        text="Caption", tags=["#burlesque", "stage"], source_url="https://flic.kr/p/x",
+    )
+
+    assert out == {"remote_id": "777", "url": "https://www.tumblr.com/stageblog/777"}
+    (_, _, kw), = rec.calls
+    assert kw["headers"]["Authorization"] == "Bearer a1"
+    parts = kw["files"]
+    assert [name for name, _ in parts] == ["json", "image-0", "image-1"]
+    body = json.loads(parts[0][1][1])
+    assert body["state"] == "published"
+    assert body["tags"] == "burlesque,stage"
+    assert body["source_url"] == "https://flic.kr/p/x"
+    assert [b["type"] for b in body["content"]] == ["image", "image", "text"]
+    assert parts[1][1][1] == b"\xff\xd8jpegbytes"
+
+
+def test_draft_preference_is_sent_as_state(db, monkeypatch, tmp_path):
+    _cred(db, extra={"blog": "stageblog", "post_state": "draft"})
+    rec = _Recorder({"/posts": _Resp(201, {"response": {"id": "1"}})})
+    monkeypatch.setattr(tumblr, "_client", rec)
+    tumblr.post_photos(db, frames=[(_jpeg(tmp_path), None)], text="")
+    assert json.loads(rec.calls[0][2]["files"][0][1][1])["state"] == "draft"
+
+
+def test_rejected_post_raises_with_tumblrs_reason(db, monkeypatch, tmp_path):
+    _cred(db)
+    rec = _Recorder({"/posts": _Resp(400, {
+        "meta": {"status": 400, "msg": "Bad Request"},
+        "errors": [{"code": 8004, "title": "Bad Request", "detail": "cannot upload more media"}],
+    })})
+    monkeypatch.setattr(tumblr, "_client", rec)
+    with pytest.raises(tumblr.TumblrError) as e:
+        tumblr.post_photos(db, frames=[(_jpeg(tmp_path), None)], text="x")
+    assert e.value.permanent and "cannot upload" in str(e.value)
+    assert publish_errors.classify("tumblr", e.value).category == publish_errors.FailureCategory.BAD_CONTENT
+
+
+# --- tokens --------------------------------------------------------------------------
+
+def test_expired_token_is_refreshed_and_the_rotated_refresh_token_is_kept(db, monkeypatch, tmp_path):
+    cred = _cred(db, expires_in=timedelta(minutes=-1))
+    rec = _Recorder({
+        "/oauth2/token": _Resp(200, {"access_token": "a2", "refresh_token": "r2", "expires_in": 2520}),
+        "/posts": _Resp(201, {"response": {"id": "9"}}),
+    })
+    monkeypatch.setattr(tumblr, "_client", rec)
+
+    tumblr.post_photos(db, frames=[(_jpeg(tmp_path), None)], text="x")
+
+    token_call, post_call = rec.calls
+    assert token_call[2]["data"]["grant_type"] == "refresh_token"
+    assert token_call[2]["data"]["refresh_token"] == "r1"
+    assert post_call[2]["headers"]["Authorization"] == "Bearer a2"
+    db.refresh(cred)
+    assert decrypt_token(cred.refresh_token) == "r2"
+    assert cred.token_expires > datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def test_refused_refresh_reads_as_reconnect(db, monkeypatch, tmp_path):
+    _cred(db, expires_in=timedelta(minutes=-1))
+    rec = _Recorder({"/oauth2/token": _Resp(401, {"meta": {"msg": "Unauthorized"}})})
+    monkeypatch.setattr(tumblr, "_client", rec)
+    with pytest.raises(tumblr.TumblrError) as e:
+        tumblr.post_photos(db, frames=[(_jpeg(tmp_path), None)], text="x")
+    assert publish_errors.classify("tumblr", e.value).category == publish_errors.FailureCategory.REAUTH
+
+
+# --- connect -------------------------------------------------------------------------
+
+_USER = {"response": {"user": {"name": "darrell", "blogs": [
+    {"name": "side", "url": "https://side.tumblr.com/", "title": "Side", "primary": False},
+    {"name": "stageblog", "url": "https://stageblog.tumblr.com/", "title": "Stage", "primary": True},
+]}}}
+
+
+def test_connect_stores_tokens_and_defaults_to_the_primary_blog(db, monkeypatch):
+    url, state = tumblr.begin_connect(db, redirect_uri="http://10.0.0.82/api/platforms/tumblr/callback")
+    assert "scope=basic+write+offline_access" in url and "client_id=ck" in url
+    rec = _Recorder({
+        "/oauth2/token": _Resp(200, {"access_token": "a1", "refresh_token": "r1", "expires_in": 2520}),
+        "/user/info": _Resp(200, _USER),
+    })
+    monkeypatch.setattr(tumblr, "_client", rec)
+
+    row = tumblr.complete_connect(db, code="c", state=state)
+
+    assert rec.calls[0][2]["data"]["redirect_uri"].endswith("/api/platforms/tumblr/callback")
+    assert row.account_name == "stageblog" and credentials.is_connected(row)
+    status = tumblr.current_status(db)
+    assert status["blog"] == "stageblog" and status["post_state"] == "published"
+    assert status["pending"] is False
+
+
+def test_connect_rejects_a_state_it_did_not_issue(db):
+    tumblr.begin_connect(db, redirect_uri="http://x/cb")
+    with pytest.raises(tumblr.TumblrError):
+        tumblr.complete_connect(db, code="c", state="forged")
+
+
+def test_reconnect_keeps_the_chosen_blog_and_the_row(db, monkeypatch):
+    cred = _cred(db, extra={"blog": "side", "post_state": "draft"})
+    _, state = tumblr.begin_connect(db, redirect_uri="http://x/cb")
+    monkeypatch.setattr(tumblr, "_client", _Recorder({
+        "/oauth2/token": _Resp(200, {"access_token": "a9", "refresh_token": "r9", "expires_in": 60}),
+        "/user/info": _Resp(200, _USER),
+    }))
+    row = tumblr.complete_connect(db, code="c", state=state)
+    assert row.id == cred.id
+    assert tumblr.current_status(db)["blog"] == "side"
+    assert tumblr.current_status(db)["post_state"] == "draft"
+
+
+# --- engagement ----------------------------------------------------------------------
+
+def test_sync_records_notes_split_into_likes_reblogs_replies(db, monkeypatch):
+    cred = _cred(db)
+    posted = (datetime.now(timezone.utc) - timedelta(days=2)).replace(tzinfo=None)
+    post = Post(id=uuid.uuid4().hex, status="posted", posted_at=posted)
+    db.add(post)
+    db.add(PostPlatform(post_id=post.id, platform_id=cred.id, status="posted",
+                        remote_id="777", posted_at=posted))
+    db.commit()
+    rec = _Recorder({"/blog/stageblog/posts": _Resp(200, {"response": {"posts": [{
+        "note_count": 10,
+        "notes": [{"type": "like"}, {"type": "reblog"}, {"type": "reblog"}, {"type": "reply"}],
+    }]}})})
+    monkeypatch.setattr(tumblr, "_client", rec)
+
+    out = comments_svc.sync_all(db)
+
+    assert out["tumblr"] == {"sampled": 1, "errors": 0}
+    assert rec.calls[0][2]["params"] == {"id": "777", "notes_info": "true"}
+    (s,) = db.query(EngagementSnapshot).filter_by(platform="tumblr").all()
+    assert (s.likes, s.reposts, s.comments_count) == (7, 2, 1)

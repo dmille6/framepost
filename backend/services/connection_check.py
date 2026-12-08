@@ -40,7 +40,9 @@ from sqlalchemy.orm import Session
 from crypto import decrypt_token
 from models import AppConfig, PlatformCredential, Post, Reel
 from services import channel_health, events, preflight, publish_errors, redact
-from services.platforms import bluesky, credentials, flickr, instagram, pinterest, pixelfed
+from services.platforms import (
+    bluesky, credentials, flickr, instagram, pinterest, pixelfed, tumblr,
+)
 
 log = logging.getLogger("framepost.connection_check")
 
@@ -131,12 +133,21 @@ def _verify_pinterest(db: Session, cred: PlatformCredential) -> None:
     _raise_for("pinterest", r)
 
 
+def _verify_tumblr(db: Session, cred: PlatformCredential) -> None:
+    token = tumblr._refresh_if_needed(db, cred)
+    with tumblr._client() as c:
+        r = c.get(f"{tumblr.API_BASE}/user/info",
+                  headers={"Authorization": f"Bearer {token}"})
+    _raise_for("tumblr", r)
+
+
 VERIFIERS: dict[str, Callable[[Session, PlatformCredential], None]] = {
     "instagram": _verify_instagram,
     "flickr": _verify_flickr,
     "bluesky": _verify_bluesky,
     "pixelfed": _verify_pixelfed,
     "pinterest": _verify_pinterest,
+    "tumblr": _verify_tumblr,
 }
 
 

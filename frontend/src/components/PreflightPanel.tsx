@@ -24,6 +24,7 @@ const LABELS: Record<string, string> = {
   instagram: "Instagram",
   bluesky: "Bluesky",
   pixelfed: "Pixelfed",
+  tumblr: "Tumblr",
   pinterest: "Pinterest",
   reddit: "Reddit",
 };

@@ -731,6 +731,41 @@ export const pixelfedConnectUrl = (instance: string) =>
 export const disconnectPixelfed = () =>
   apiFetch<{ ok: true; removed: boolean }>("/api/platforms/pixelfed/disconnect", { method: "POST" });
 
+// ---- Tumblr ----
+export type TumblrStatus = {
+  connected: boolean;
+  configured?: boolean;
+  pending?: boolean;
+  account: string | null;
+  user_name?: string | null;
+  blog?: string | null;
+  blog_url?: string | null;
+  post_state?: "published" | "draft";
+  callback_url?: string;
+  last_success_at?: string | null;
+  last_error?: string | null;
+  default_target?: boolean;
+};
+
+export type TumblrBlog = { name: string; title: string; url: string; primary: boolean };
+
+export const fetchTumblrStatus = () =>
+  apiFetch<TumblrStatus>("/api/platforms/tumblr/status");
+
+export const tumblrConnectUrl = () => `/api/platforms/tumblr/connect`;
+
+export const disconnectTumblr = () =>
+  apiFetch<{ ok: true; removed: boolean }>("/api/platforms/tumblr/disconnect", { method: "POST" });
+
+export const fetchTumblrBlogs = () =>
+  apiFetch<{ blogs: TumblrBlog[] }>("/api/platforms/tumblr/blogs");
+
+export const updateTumblrSettings = (body: { blog?: string; post_state?: "published" | "draft" }) =>
+  apiFetch<TumblrStatus>("/api/platforms/tumblr/settings", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+
 // ---- Pinterest ----
 export type PinterestStatus = {
   connected: boolean;

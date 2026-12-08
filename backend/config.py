@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     # connect via this app).
     pinterest_app_id: str = ""
     pinterest_app_secret: str = ""
+    # Tumblr app keys — register at tumblr.com/oauth/apps and set the OAuth2 redirect URL
+    # to <this app's address>/api/platforms/tumblr/callback.
+    tumblr_consumer_key: str = ""
+    tumblr_consumer_secret: str = ""
 
     upload_max_mb: int = 200
     session_timeout_minutes: int = 1440

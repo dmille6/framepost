@@ -7,12 +7,14 @@ import {
   type BlueskyStatus,
   type InstagramStatus,
   type PinterestStatus,
+  type TumblrStatus,
   type PixelfedStatus,
   connectBluesky,
   connectInstagram,
   disconnectBluesky,
   disconnectInstagram,
   disconnectPinterest,
+  disconnectTumblr,
   disconnectPixelfed,
   fetchAppConfig,
   fetchBlueskyStatus,
@@ -20,10 +22,14 @@ import {
   fetchInstagramStatus,
   fetchPinterestBoards,
   fetchPinterestStatus,
+  fetchTumblrBlogs,
+  fetchTumblrStatus,
   fetchPixelfedStatus,
   flickrConnectUrl,
   patchAppConfig,
   pinterestConnectUrl,
+  tumblrConnectUrl,
+  updateTumblrSettings,
   pixelfedConnectUrl,
   setPinterestDefaultBoard,
   setPlatformDefaultTarget,
@@ -47,6 +53,11 @@ export default function SettingsPlatforms() {
     }
     if (connected === "pinterest") {
       setBanner({ kind: "ok", text: "Pinterest connected. Pick a default board below to start pinning." });
+      params.delete("connected");
+      setParams(params, { replace: true });
+    }
+    if (connected === "tumblr") {
+      setBanner({ kind: "ok", text: "Tumblr connected." });
       params.delete("connected");
       setParams(params, { replace: true });
     }
@@ -80,6 +91,7 @@ export default function SettingsPlatforms() {
       <BlueskyPanel />
       <PixelfedPanel />
       <PinterestPanel />
+      <TumblrPanel />
       <RedditPanel />
     </div>
   );
@@ -1037,5 +1049,149 @@ function DefaultTargetToggle({
       />
       {label}
     </label>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tumblr — API v2 OAuth 2.0, requires app keys in .env first.
+// ---------------------------------------------------------------------------
+function TumblrPanel() {
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: ["tumblr-status"] });
+  const { data, isLoading } = useQuery({
+    queryKey: ["tumblr-status"],
+    queryFn: fetchTumblrStatus,
+  });
+  const connected = data?.connected ?? false;
+  const blogs = useQuery({
+    queryKey: ["tumblr-blogs"],
+    queryFn: fetchTumblrBlogs,
+    enabled: connected,
+  });
+
+  const disconnect = useMutation({ mutationFn: () => disconnectTumblr(), onSuccess: refresh });
+  const toggleDefault = useMutation({
+    mutationFn: (next: boolean) => setPlatformDefaultTarget("tumblr", next),
+    onSuccess: refresh,
+  });
+  const save = useMutation({ mutationFn: updateTumblrSettings, onSuccess: refresh });
+
+  if (isLoading) return <div className="fp-card"><SkeletonRows count={3} /></div>;
+  const blogList = blogs.data?.blogs ?? [];
+
+  return (
+    <div className="fp-card">
+      <CardHeader
+        title="Tumblr"
+        subtitle={connected
+          ? <TumblrSubtitle status={data!} />
+          : data?.pending
+            ? "OAuth in progress — finish the authorization on Tumblr to complete the connection."
+            : "Photo posts with real tags; a carousel becomes one photoset. Requires TUMBLR_CONSUMER_KEY + TUMBLR_CONSUMER_SECRET in .env (register at tumblr.com/oauth/apps)."}
+      />
+
+      {!connected ? (
+        <div style={{ display: "grid", gap: 10 }}>
+          {data?.callback_url && (
+            <div style={{ fontSize: 12, color: "var(--text-dim)" }}>
+              In the Tumblr app, set the OAuth2 redirect URL to{" "}
+              <code style={{ userSelect: "all" }}>{data.callback_url}</code>
+            </div>
+          )}
+          {data?.configured === false && (
+            <div style={{ fontSize: 12, color: "var(--danger)" }}>
+              The Tumblr app keys are not in .env yet, so connecting will fail.
+            </div>
+          )}
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <a href={tumblrConnectUrl()} className="fp-btn" style={{ textDecoration: "none" }}>
+              Connect Tumblr
+            </a>
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: "grid", gap: 12 }}>
+          {blogList.length > 1 && (
+            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+              Blog
+              <select
+                value={data?.blog ?? ""}
+                onChange={(e) => save.mutate({ blog: e.target.value })}
+                disabled={save.isPending}
+              >
+                {blogList.map((b) => (
+                  <option key={b.name} value={b.name}>
+                    {b.title ? `${b.name} — ${b.title}` : b.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+            New posts go out as
+            <select
+              value={data?.post_state ?? "published"}
+              onChange={(e) => save.mutate({ post_state: e.target.value as "published" | "draft" })}
+              disabled={save.isPending}
+            >
+              <option value="published">Published straight away</option>
+              <option value="draft">Drafts, for me to label and publish on Tumblr</option>
+            </select>
+            <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
+              Tumblr's API cannot set a mature-content label. Choose drafts if posts need one.
+            </span>
+          </label>
+          {save.isError && (
+            <div style={{ fontSize: 12, color: "var(--danger)" }}>
+              {(save.error as Error).message}
+            </div>
+          )}
+          <DefaultTargetToggle
+            value={data?.default_target ?? true}
+            onToggle={(v) => toggleDefault.mutate(v)}
+            label="Auto-post new scheduled photos to Tumblr"
+          />
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            {data?.blog_url && (
+              <a
+                href={data.blog_url}
+                target="_blank"
+                rel="noreferrer"
+                className="fp-btn-ghost"
+                style={{ padding: "7px 12px", fontSize: 13 }}
+              >
+                View blog ↗
+              </a>
+            )}
+            <button
+              className="fp-btn-danger"
+              onClick={() => {
+                if (confirm("Disconnect Tumblr?")) disconnect.mutate();
+              }}
+              disabled={disconnect.isPending}
+            >
+              Disconnect
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TumblrSubtitle({ status }: { status: TumblrStatus }) {
+  return (
+    <span>
+      Posting to <strong>{status.blog ?? status.account}</strong>
+      {status.post_state === "draft" && <> · as drafts</>}
+      {status.last_success_at && (
+        <>
+          {" · "}
+          <span title={absoluteTime(status.last_success_at)}>
+            last success {relativeTime(status.last_success_at)}
+          </span>
+        </>
+      )}
+    </span>
   );
 }

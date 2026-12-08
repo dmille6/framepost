@@ -16,7 +16,7 @@ from config import settings
 from database import get_session
 from models import PlatformCredential, Post, User
 from routes.auth import current_user
-from services.platforms import bluesky, flickr, instagram, pinterest, pixelfed
+from services.platforms import bluesky, flickr, instagram, pinterest, pixelfed, tumblr
 from services.redact import clip, redact
 
 log = logging.getLogger("framepost.platforms")
@@ -472,6 +472,139 @@ def pinterest_set_default_board(
 
 
 # -----------------------------------------------------------------------------
+# Tumblr — API v2 OAuth 2.0
+# -----------------------------------------------------------------------------
+
+TUMBLR_OAUTH_COOKIE = "framepost_tumblr_oauth"
+_TUMBLR_OAUTH_SALT = "framepost.oauth.tumblr.v1"
+
+
+def _tumblr_signer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(settings.secret_key, salt=_TUMBLR_OAUTH_SALT)
+
+
+def _tumblr_redirect_back(reason: str) -> RedirectResponse:
+    from urllib.parse import quote
+    return RedirectResponse(
+        url=f"/settings/platforms?error={quote(redact(reason))}",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@router.get("/tumblr/status")
+def tumblr_status(
+    request: Request,
+    db: Session = Depends(get_session),
+    _user: User = Depends(current_user),
+) -> dict[str, Any]:
+    out = tumblr.current_status(db)
+    # Shown in Settings so the user can paste the exact URL into the Tumblr app.
+    out["callback_url"] = _absolute_url(request, "/api/platforms/tumblr/callback")
+    return out
+
+
+@router.get("/tumblr/connect")
+def tumblr_connect(
+    request: Request,
+    db: Session = Depends(get_session),
+    _user: User = Depends(current_user),
+):
+    """Redirect the browser to Tumblr's authorize endpoint (top-level GET, like Pinterest)."""
+    callback = _absolute_url(request, "/api/platforms/tumblr/callback")
+    try:
+        authorize_url, state = tumblr.begin_connect(db, redirect_uri=callback)
+    except tumblr.TumblrError as e:
+        return _tumblr_redirect_back(str(e))
+    response = RedirectResponse(url=authorize_url, status_code=status.HTTP_303_SEE_OTHER)
+    response.set_cookie(
+        TUMBLR_OAUTH_COOKIE,
+        _tumblr_signer().dumps({"state": state}),
+        httponly=True,
+        samesite="lax",
+        secure=False,
+        max_age=OAUTH_COOKIE_TTL,
+        path="/api/platforms/tumblr",
+    )
+    return response
+
+
+@router.get("/tumblr/callback")
+def tumblr_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: Session = Depends(get_session),
+    _user: User = Depends(current_user),
+):
+    if error:
+        return _tumblr_redirect_back(f"Tumblr authorization denied: {error}")
+    if not code or not state:
+        return _tumblr_redirect_back("Missing authorization code or state.")
+    cookie = request.cookies.get(TUMBLR_OAUTH_COOKIE)
+    if not cookie:
+        return _tumblr_redirect_back("Missing OAuth state cookie.")
+    try:
+        cookie_state = _tumblr_signer().loads(cookie, max_age=OAUTH_COOKIE_TTL)
+    except (BadSignature, SignatureExpired):
+        return _tumblr_redirect_back("OAuth state expired or invalid.")
+    if cookie_state.get("state") != state:
+        return _tumblr_redirect_back("OAuth state mismatch.")
+    try:
+        tumblr.complete_connect(db, code=code, state=state)
+    except tumblr.TumblrError as e:
+        return _tumblr_redirect_back(f"Tumblr exchange failed: {e}")
+    except Exception as e:  # noqa: BLE001
+        log.exception("tumblr callback failed")
+        return _tumblr_redirect_back(f"Tumblr exchange failed: {e}")
+    response = RedirectResponse(
+        url="/settings/platforms?connected=tumblr", status_code=status.HTTP_303_SEE_OTHER
+    )
+    response.delete_cookie(TUMBLR_OAUTH_COOKIE, path="/api/platforms/tumblr")
+    return response
+
+
+@router.post("/tumblr/disconnect")
+def tumblr_disconnect(
+    db: Session = Depends(get_session),
+    _user: User = Depends(current_user),
+) -> dict[str, Any]:
+    return {"ok": True, "removed": tumblr.disconnect(db)}
+
+
+@router.get("/tumblr/blogs")
+def tumblr_blogs(
+    db: Session = Depends(get_session),
+    _user: User = Depends(current_user),
+) -> dict[str, Any]:
+    try:
+        return {"blogs": tumblr.list_blogs(db)}
+    except tumblr.TumblrError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+
+
+class TumblrSettingsBody(BaseModel):
+    blog: str | None = Field(default=None, min_length=1, max_length=64)
+    post_state: str | None = Field(default=None, pattern="^(published|draft)$")
+
+
+@router.put("/tumblr/settings")
+def tumblr_settings(
+    body: TumblrSettingsBody,
+    db: Session = Depends(get_session),
+    _user: User = Depends(current_user),
+) -> dict[str, Any]:
+    try:
+        if body.blog is not None:
+            tumblr.set_blog(db, blog=body.blog)
+        if body.post_state is not None:
+            tumblr.set_post_state(db, post_state=body.post_state)
+    except tumblr.TumblrError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+    return tumblr.current_status(db)
+
+
+# -----------------------------------------------------------------------------
 # Instagram — Instagram API with Instagram Login (pasted long-lived token)
 # -----------------------------------------------------------------------------
 # No OAuth dance: for a single-user app the Meta dashboard's "Generate token" button
@@ -594,7 +727,7 @@ def list_connected_platforms(
     rows = db.execute(
         select(PlatformCredential).where(
             PlatformCredential.platform.in_(
-                ("bluesky", "pixelfed", "mastodon", "instagram", "pinterest")
+                ("bluesky", "pixelfed", "mastodon", "instagram", "pinterest", "tumblr")
             )
         )
     ).scalars().all()

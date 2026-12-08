@@ -25,7 +25,7 @@ from models import Album, AppConfig, DiskSample, PlatformCredential, Post, PostA
 from services import carousel as carousel_svc, alt_text as alt_text_svc, caption_text, publish_errors, channel_health, feed_claim, backup, cleanup, comments as comments_sync, duplicate, engagement, events, flickr_sync, group_routing, group_throttle, ig_variant, image, media_probe, r2, retry, storage, tags, trending, watcher
 from services import performers as performers_svc
 from services import redact
-from services.platforms import bluesky, flickr, instagram, pinterest, pixelfed
+from services.platforms import bluesky, flickr, instagram, pinterest, pixelfed, tumblr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 # httpx logs each request URL at INFO; the Instagram token refresh still carries the
@@ -853,6 +853,20 @@ def _build_caption_for(platform: str, post: Post, db) -> str:
     return body
 
 
+def _split_hashtag_block(text: str) -> tuple[str, list[str]]:
+    """(caption without its trailing hashtag paragraph, those hashtags without '#').
+
+    _build_caption_for ends a caption with one paragraph of nothing but hashtags. For a
+    platform with a real tags field that paragraph belongs in the field. A caption with
+    no such paragraph comes back unchanged with no tags.
+    """
+    head, sep, tail = text.rpartition("\n\n")
+    tokens = tail.split()
+    if tokens and all(t.startswith("#") and len(t) > 1 for t in tokens):
+        return (head.strip() if sep else ""), [t.lstrip("#") for t in tokens]
+    return text, []
+
+
 # Where the footer layout varies per post. Instagram only: it is the one profile people
 # scroll as a grid of captions, and Pixelfed's exact layout is pinned by its tests.
 VARIED_CAPTION_PLATFORMS = frozenset({"instagram"})
@@ -1267,6 +1281,18 @@ def _post_to_platform(db, cred: PlatformCredential, post: Post, fired_at: dateti
         else:
             result = pixelfed.post_photo(db=db, src=_source_for(post), text=text, alt_text=alt)
         remote_id, remote_url = result["remote_id"], result["url"]
+    elif cred.platform == "tumblr":
+        # Tumblr tags are their own field, so the hashtag block comes off the caption
+        # and goes there instead of sitting in the text as a row of #words.
+        body, tumblr_tags = _split_hashtag_block(text)
+        frames = (
+            _carousel_frames(db, post) if carousel_svc.is_lead(post)
+            else [(_source_for(post), alt)]
+        )
+        result = tumblr.post_photos(
+            db=db, frames=frames, text=body, tags=tumblr_tags, source_url=post.flickr_url,
+        )
+        remote_id, remote_url = result["remote_id"], result["url"]
     elif cred.platform == "pinterest":
         # Pinterest has structured title/description/link rather than a blob, so we don't
         # use _build_caption_for's output — we pass the fields directly. Link defaults to the
@@ -1496,7 +1522,8 @@ def fanout_to_platforms(
     if targets is None:
         creds = db.execute(
             select(PlatformCredential).where(
-                PlatformCredential.platform.in_(("bluesky", "pixelfed", "pinterest", "instagram")),
+                PlatformCredential.platform.in_(
+                    ("bluesky", "pixelfed", "pinterest", "instagram", "tumblr")),
                 PlatformCredential.default_target == 1,
             )
         ).scalars().all()

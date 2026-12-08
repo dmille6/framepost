@@ -27,6 +27,7 @@ from models import AccountStat, EngagementSnapshot, FlickrEngagement, PlatformCr
 from services.platforms import bluesky as bluesky_svc
 from services.platforms import flickr
 from services.platforms import pinterest as pinterest_svc
+from services.platforms import tumblr as tumblr_svc
 
 log = logging.getLogger("framepost.comments")
 
@@ -746,6 +747,7 @@ def sync_all(db: Session, *, lookback_days: int = DEFAULT_LOOKBACK_DAYS) -> dict
     pixelfed_targets: list[tuple[PostPlatform, PlatformCredential]] = []
     instagram_targets: list[tuple[PostPlatform, PlatformCredential]] = []
     pinterest_targets: list[tuple[PostPlatform, PlatformCredential]] = []
+    tumblr_targets: list[tuple[PostPlatform, PlatformCredential]] = []
     rows = db.execute(
         select(PostPlatform, PlatformCredential, Post)
         .join(PlatformCredential, PlatformCredential.id == PostPlatform.platform_id)
@@ -766,6 +768,8 @@ def sync_all(db: Session, *, lookback_days: int = DEFAULT_LOOKBACK_DAYS) -> dict
             instagram_targets.append((pp, cred))
         elif cred.platform == "pinterest":
             pinterest_targets.append((pp, cred))
+        elif cred.platform == "tumblr":
+            tumblr_targets.append((pp, cred))
 
     # Commit after each platform rather than once at the end. One trailing commit meant a
     # single write transaction stayed open across every HTTP call in the whole sync --
@@ -783,6 +787,7 @@ def sync_all(db: Session, *, lookback_days: int = DEFAULT_LOOKBACK_DAYS) -> dict
         ("instagram_reels", lambda: sync_instagram_reels(db, lookback_days=lookback_days)),
         ("instagram_account", lambda: sync_instagram_account_stats(db)),
         ("pinterest", lambda: _sync_pinterest(db, pinterest_targets)),
+        ("tumblr", lambda: _sync_tumblr(db, tumblr_targets)),
     ]
     for name, run in stages:
         try:
@@ -794,6 +799,33 @@ def sync_all(db: Session, *, lookback_days: int = DEFAULT_LOOKBACK_DAYS) -> dict
             out[name] = {"errors": 1, "failed": redact.clip(str(e), 200)}
     log.info("comments+engagement sync: %s", json.dumps(out))
     return out
+
+
+def _sync_tumblr(db: Session, post_platforms: list[tuple[PostPlatform, PlatformCredential]]) -> dict[str, int]:
+    """Note counts for Tumblr posts. Tumblr has no views or reach in its API; a note is
+    a like, reblog or reply, stored as likes / reposts / comments_count."""
+    summary = {"sampled": 0, "errors": 0}
+    for pp, _cred in post_platforms:
+        if not pp.remote_id:
+            continue
+        try:
+            notes = tumblr_svc.fetch_notes(db, pp.remote_id)
+            if notes is None:
+                log.info("tumblr post %s gone (deleted on Tumblr) — skipping %s",
+                         pp.remote_id, pp.post_id[:8])
+                continue
+            _snapshot(
+                db, post_id=pp.post_id, platform="tumblr",
+                views=0,
+                likes=notes["likes"],
+                comments_count=notes["replies"],
+                reposts=notes["reblogs"],
+            )
+            summary["sampled"] += 1
+        except Exception as e:  # noqa: BLE001
+            log.warning("tumblr sync failed for %s: %s", pp.post_id[:8], e)
+            summary["errors"] += 1
+    return summary
 
 
 def sync_instagram_reels(db: Session, *, lookback_days: int = DEFAULT_LOOKBACK_DAYS) -> dict[str, int]:

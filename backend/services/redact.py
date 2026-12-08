@@ -96,7 +96,8 @@ def remember_settings() -> None:
     from config import settings
 
     for name in ("secret_key", "token_encryption_key", "flickr_api_secret",
-                 "anthropic_api_key", "openai_api_key", "pinterest_app_secret"):
+                 "anthropic_api_key", "openai_api_key", "pinterest_app_secret",
+                 "tumblr_consumer_secret"):
         for part in str(getattr(settings, name, "") or "").split(","):
             remember(part.strip(), pin=True)
 

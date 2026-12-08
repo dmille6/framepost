@@ -34,7 +34,7 @@ from models import (
     PostCollaborator, PostPlatform,
 )
 
-PLATFORMS = ("flickr", "bluesky", "pixelfed", "instagram", "pinterest")
+PLATFORMS = ("flickr", "bluesky", "pixelfed", "instagram", "pinterest", "tumblr")
 
 # Below this many posts a ranking is presented as provisional rather than a finding.
 MIN_SAMPLE = 5

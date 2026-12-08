@@ -155,6 +155,17 @@ _RULES: dict[str, list[tuple[str, FailureCategory, str]]] = {
          FailureCategory.RETRY,
          "Pixelfed is unavailable or rate-limiting; it will retry shortly."),
     ],
+    "tumblr": [
+        (r"unauthorized|invalid.?(access.?)?token|expired|not connected|reconnect|\b401\b",
+         FailureCategory.REAUTH,
+         "Tumblr needs reconnecting — the saved token was rejected."),
+        (r"8004|cannot upload|too large|bad request|unsupported|\b400\b|\b413\b|\b422\b",
+         FailureCategory.BAD_CONTENT,
+         "Tumblr rejected this post."),
+        (r"limit exceeded|rate ?limit|\b429\b|\b50[0234]\b",
+         FailureCategory.RETRY,
+         "Tumblr is unavailable or rate-limiting; it will retry shortly."),
+    ],
     "pinterest": [
         (r"unauthorized|invalid.?(access.?)?token|expired|\b401\b",
          FailureCategory.REAUTH,

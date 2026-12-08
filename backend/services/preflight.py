@@ -35,7 +35,7 @@ from services.platforms import instagram as ig
 BLOCKER = "blocker"
 WARNING = "warning"
 
-FANOUT_PLATFORMS = ("bluesky", "pixelfed", "pinterest", "instagram")
+FANOUT_PLATFORMS = ("bluesky", "pixelfed", "pinterest", "instagram", "tumblr")
 
 
 @dataclass(frozen=True)
