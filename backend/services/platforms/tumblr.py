@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -344,6 +345,31 @@ def clean_tags(tags: list[str]) -> list[str]:
     return out
 
 
+# An @handle in a FramePost caption is an Instagram handle. On Tumblr the same text
+# is either dead or, worse, resolves to whichever Tumblr blog happens to own that name.
+_HANDLE = re.compile(r"(?<![\w@.])@([A-Za-z0-9_](?:[A-Za-z0-9_.]*[A-Za-z0-9_])?)")
+
+
+def instagram_links(text: str) -> list[dict[str, Any]]:
+    """NPF link ranges pointing each @handle at its Instagram profile.
+
+    NPF counts ranges in Unicode code points, which is how Python indexes str.
+    """
+    return [
+        {"start": m.start(), "end": m.end(), "type": "link",
+         "url": f"https://www.instagram.com/{m.group(1)}/"}
+        for m in _HANDLE.finditer(text)
+    ]
+
+
+def text_block(text: str) -> dict[str, Any]:
+    block: dict[str, Any] = {"type": "text", "text": text}
+    links = instagram_links(text)
+    if links:
+        block["formatting"] = links
+    return block
+
+
 def build_npf(frames: list[tuple[str, str, str | None]], text: str) -> list[dict[str, Any]]:
     """NPF content blocks: one image block per (identifier, mime, alt) frame, then the
     caption as one text block per paragraph."""
@@ -358,7 +384,7 @@ def build_npf(frames: list[tuple[str, str, str | None]], text: str) -> list[dict
         content.append(block)
     for para in (p.strip() for p in (text or "").split("\n\n")):
         if para:
-            content.append({"type": "text", "text": para[:4096]})
+            content.append(text_block(para[:4096]))
     return content
 
 

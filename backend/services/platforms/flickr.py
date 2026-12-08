@@ -8,6 +8,7 @@ column slot (the schema's name is generic — Flickr just happens to use a token
 """
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -333,8 +334,45 @@ def upload_photo(
 
 
 def photo_url(photo_id: str, account_nsid: str | None = None) -> str:
-    """Best-effort photo URL. Without the user nsid we point at the canonical short URL."""
+    """The photo's page. Without the account's nsid this falls back to /photos/me/,
+    which only opens for the logged-in owner — never hand that form to another
+    platform as a link; pass it through public_url first."""
     return f"https://www.flickr.com/photos/{account_nsid or 'me'}/{photo_id}/"
+
+
+def account_nsid(db: Session) -> str | None:
+    """The connected account's nsid (e.g. 12345678@N00), cached on the credential row.
+
+    Asked of Flickr once (flickr.test.login) and remembered. Never raises: a photo
+    that has just uploaded must not fail over the shape of its link.
+    """
+    try:
+        row = _load_credential(db)
+        try:
+            extra = json.loads(row.extra_json or "{}")
+        except ValueError:
+            extra = {}
+        if extra.get("nsid"):
+            return extra["nsid"]
+        user = rest_call(db, "flickr.test.login").find("user")
+        nsid = user.get("id") if user is not None else None
+        if nsid:
+            extra["nsid"] = nsid
+            row.extra_json = json.dumps(extra)
+            db.flush()
+        return nsid
+    except Exception as e:  # noqa: BLE001
+        log.warning("could not resolve the Flickr account nsid: %s", e)
+        return None
+
+
+def public_url(db: Session, url: str | None) -> str | None:
+    """`url` in the form anyone can open. Rows saved before the nsid was known hold
+    /photos/me/..., which sends every visitor but the owner to a sign-in page."""
+    if not url or "/photos/me/" not in url:
+        return url
+    nsid = account_nsid(db)
+    return url.replace("/photos/me/", f"/photos/{nsid}/") if nsid else url
 
 
 def rest_call(db: Session, method: str, **params) -> "ET.Element":

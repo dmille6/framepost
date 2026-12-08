@@ -160,7 +160,7 @@ def flickr_ok(monkeypatch, tmp_path):
     monkeypatch.setattr(scheduler.flickr, "format_tags", lambda *a, **k: "a b")
     monkeypatch.setattr(scheduler.caption_text, "description_for", lambda *a, **k: "desc")
     monkeypatch.setattr(scheduler.flickr, "upload_photo", lambda **kw: "9988776655")
-    monkeypatch.setattr(scheduler.flickr, "photo_url", lambda pid: f"https://flickr/{pid}")
+    monkeypatch.setattr(scheduler.flickr, "photo_url", lambda pid, nsid=None: f"https://flickr/{pid}")
     return str(src)
 
 

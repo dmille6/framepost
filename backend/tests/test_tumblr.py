@@ -258,3 +258,49 @@ def test_sync_records_notes_split_into_likes_reblogs_replies(db, monkeypatch):
     assert rec.calls[0][2]["params"] == {"id": "777", "notes_info": "true"}
     (s,) = db.query(EngagementSnapshot).filter_by(platform="tumblr").all()
     assert (s.likes, s.reposts, s.comments_count) == (7, 2, 1)
+
+
+# --- handles and source link ---------------------------------------------------------
+
+def test_handles_become_instagram_links_with_code_point_ranges():
+    text = 'α @dallas.m_x at @joytheater, New Orleans. "@nutcracker".'
+    links = tumblr.instagram_links(text)
+    assert [text[l["start"]:l["end"]] for l in links] == ["@dallas.m_x", "@joytheater", "@nutcracker"]
+    assert links[0]["url"] == "https://www.instagram.com/dallas.m_x/"
+    assert all(l["type"] == "link" for l in links)
+
+
+def test_email_addresses_and_bare_ats_are_not_handles():
+    assert tumblr.instagram_links("write to me@example.com or @ the bar") == []
+
+
+def test_text_block_only_carries_formatting_when_there_is_a_handle():
+    assert "formatting" not in tumblr.text_block("Sony α7R IV · 58mm")
+    assert tumblr.build_npf([], "@sig")[0]["formatting"][0]["url"].endswith("/sig/")
+
+
+def test_owner_only_flickr_links_are_rewritten_to_the_public_form(db, monkeypatch):
+    from services.platforms import flickr
+    db.add(PlatformCredential(id=uuid.uuid4().hex, platform="flickr",
+                              access_token=encrypt_token("t"), extra_json=None))
+    db.commit()
+    import xml.etree.ElementTree as ET
+    calls = []
+
+    def fake_rest(db_, method, **kw):
+        calls.append(method)
+        return ET.fromstring('<rsp stat="ok"><user id="123@N02"/></rsp>')
+
+    monkeypatch.setattr(flickr, "rest_call", fake_rest)
+    me = "https://www.flickr.com/photos/me/555/"
+    assert flickr.public_url(db, me) == "https://www.flickr.com/photos/123@N02/555/"
+    assert flickr.public_url(db, me) == "https://www.flickr.com/photos/123@N02/555/"
+    assert calls == ["flickr.test.login"], "the nsid is asked for once, then cached"
+    assert flickr.public_url(db, None) is None
+    assert flickr.photo_url("9", flickr.account_nsid(db)) == "https://www.flickr.com/photos/123@N02/9/"
+
+
+def test_a_flickr_that_cannot_be_asked_leaves_the_link_alone(db, monkeypatch):
+    from services.platforms import flickr
+    monkeypatch.setattr(flickr, "rest_call", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    assert flickr.public_url(db, "https://www.flickr.com/photos/me/5/") == "https://www.flickr.com/photos/me/5/"

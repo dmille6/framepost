@@ -164,6 +164,9 @@ def _flickr_post(db, post: Post, fired_at: datetime) -> None:
         db.commit()
 
         flickr_tags = _flickr_tags_for_post(db, post)
+        # Resolved before the upload: cached after the first time, and a network call
+        # must not sit between a successful upload and recording its id.
+        flickr_nsid = flickr.account_nsid(db)
         photo_id = flickr.upload_photo(
             db=db,
             image_path=derivative,
@@ -175,7 +178,7 @@ def _flickr_post(db, post: Post, fired_at: datetime) -> None:
             content_type=post.content_type or "photo",
         )
         post.flickr_photo_id = photo_id
-        post.flickr_url = flickr.photo_url(photo_id)
+        post.flickr_url = flickr.photo_url(photo_id, flickr_nsid)
         post.posted_at = fired_at
         post.error_message = None
         post.next_retry_at = None
@@ -1290,7 +1293,8 @@ def _post_to_platform(db, cred: PlatformCredential, post: Post, fired_at: dateti
             else [(_source_for(post), alt)]
         )
         result = tumblr.post_photos(
-            db=db, frames=frames, text=body, tags=tumblr_tags, source_url=post.flickr_url,
+            db=db, frames=frames, text=body, tags=tumblr_tags,
+            source_url=flickr.public_url(db, post.flickr_url),
         )
         remote_id, remote_url = result["remote_id"], result["url"]
     elif cred.platform == "pinterest":
@@ -1323,7 +1327,7 @@ def _post_to_platform(db, cred: PlatformCredential, post: Post, fired_at: dateti
             title=post.title,
             description=caption_text.description_for("pinterest", post),
             tags=merged_tags or None,
-            link=post.flickr_url,
+            link=flickr.public_url(db, post.flickr_url),
             alt_text=alt,
         )
         remote_id, remote_url = result["remote_id"], result["url"]
