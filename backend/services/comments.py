@@ -185,6 +185,14 @@ def refresh_flickr_safety(db: Session) -> dict[str, int]:
     return out
 
 
+# Every per-post loop below commits at the end of each post. The like and comment
+# upserts are executed straight away (they are INSERT ... ON CONFLICT statements, not
+# pending ORM objects), so the first post with a fave opened a write transaction that
+# then stayed open across every remaining HTTP call in the stage. For Flickr that is
+# 100+ calls and well past the 30s busy_timeout, which is what killed the heartbeat and
+# the disk sampler at 04:00 UTC each night. Committing per post holds the lock for
+# milliseconds, and a post that fails rolls back only its own rows.
+
 def _sync_flickr(db: Session, posts: list[Post]) -> dict[str, int]:
     summary = {"sampled": 0, "comments_new": 0, "likes_new": 0, "errors": 0}
     for p in posts:
@@ -274,7 +282,9 @@ def _sync_flickr(db: Session, posts: list[Post]) -> dict[str, int]:
                         summary["comments_new"] += 1
 
             summary["sampled"] += 1
+            db.commit()  # release the write lock before the next HTTP call
         except Exception as e:
+            db.rollback()
             log.warning("flickr comment/engagement sync failed for %s: %s", p.id[:8], e)
             summary["errors"] += 1
     return summary
@@ -386,7 +396,9 @@ def _sync_bluesky(db: Session, post_platforms: list[tuple[PostPlatform, Platform
                     if not cursor:
                         break
             summary["sampled"] += 1
+            db.commit()  # release the write lock before the next HTTP call
         except Exception as e:
+            db.rollback()
             log.warning("bluesky sync failed for %s: %s", pp.post_id[:8], e)
             summary["errors"] += 1
     return summary
@@ -487,7 +499,9 @@ def _sync_pixelfed(db: Session, post_platforms: list[tuple[PostPlatform, Platfor
                             ):
                                 summary["likes_new"] += 1
             summary["sampled"] += 1
+            db.commit()  # release the write lock before the next HTTP call
         except Exception as e:
+            db.rollback()
             log.warning("pixelfed sync failed for %s: %s", pp.post_id[:8], e)
             summary["errors"] += 1
     return summary
@@ -586,7 +600,9 @@ def _sync_instagram(db: Session, post_platforms: list[tuple[PostPlatform, Platfo
                     if not after:
                         break
             summary["sampled"] += 1
+            db.commit()  # release the write lock before the next HTTP call
         except Exception as e:
+            db.rollback()
             log.warning("instagram sync failed for %s: %s", pp.post_id[:8], e)
             summary["errors"] += 1
     return summary
@@ -770,7 +786,9 @@ def _sync_pinterest(db: Session, post_platforms: list[tuple[PostPlatform, Platfo
             )
             summary["outbound_clicks"] += totals.get("OUTBOUND_CLICK", 0)
             summary["sampled"] += 1
+            db.commit()  # release the write lock before the next HTTP call
         except Exception as e:
+            db.rollback()
             log.warning("pinterest sync failed for %s: %s", pp.post_id[:8], e)
             summary["errors"] += 1
     return summary
@@ -876,7 +894,9 @@ def _sync_tumblr(db: Session, post_platforms: list[tuple[PostPlatform, PlatformC
                 reposts=notes["reblogs"],
             )
             summary["sampled"] += 1
+            db.commit()  # release the write lock before the next HTTP call
         except Exception as e:  # noqa: BLE001
+            db.rollback()
             log.warning("tumblr sync failed for %s: %s", pp.post_id[:8], e)
             summary["errors"] += 1
     return summary
@@ -975,7 +995,9 @@ def sync_instagram_reels(db: Session, *, lookback_days: int = DEFAULT_LOOKBACK_D
                 follows=insights.get("follows"),
             )
             summary["sampled"] += 1
+            db.commit()  # release the write lock before the next HTTP call
         except Exception as e:  # noqa: BLE001 — one bad reel must not stop the rest
+            db.rollback()
             log.warning("reel engagement sync failed for %s: %s", reel.id[:8], e)
             summary["errors"] += 1
 

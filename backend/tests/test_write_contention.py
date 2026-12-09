@@ -125,3 +125,57 @@ def test_leeway_leaves_room_for_many_daily_attempts():
     """The point of the change is the number of retries, so assert that directly."""
     assert ig.REFRESH_LEEWAY >= timedelta(days=14)
     assert ig.REFRESH_LEEWAY < ig.TOKEN_LIFETIME
+
+
+# --- per-post commits ----------------------------------------------------------------
+
+def test_no_write_lock_is_held_while_the_sync_waits_on_flickr(tmp_path, monkeypatch):
+    """The 04:00 UTC crashes: the fave upsert opened a write transaction on the first
+    post and kept it across every later HTTP call. Here each fake Flickr call tries to
+    take the write lock from a second connection with no patience at all, which is what
+    the heartbeat effectively does once the stage outlasts the busy timeout."""
+    import uuid
+    import xml.etree.ElementTree as ET
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from models import Base, Post, PostLike
+
+    path = tmp_path / "sync.db"
+    engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:     # the upsert's conflict target; made by a migration
+        conn.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_likes ON post_likes (platform, remote_id)")
+    db = sessionmaker(bind=engine, autoflush=False)()
+    posted = (datetime.now(timezone.utc) - timedelta(days=2)).replace(tzinfo=None)
+    posts = [Post(id=uuid.uuid4().hex, status="posted", posted_at=posted,
+                  safety_level="safe", flickr_photo_id=f"10{i}") for i in range(3)]
+    db.add_all(posts)
+    db.commit()
+
+    blocked: list[str] = []
+
+    def fake_rest_call(_db, method, **kw):
+        other = sqlite3.connect(str(path), timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            other.execute("ROLLBACK")
+        except sqlite3.OperationalError:
+            blocked.append(f"{method} {kw['photo_id']}")
+        finally:
+            other.close()
+        if method == "flickr.photos.getInfo":
+            return ET.fromstring('<rsp><photo views="5" safety_level="0"/></rsp>')
+        return ET.fromstring(
+            '<rsp><photo total="1"><person nsid="9@N00" username="fan"/></photo></rsp>')
+
+    monkeypatch.setattr(comments_svc.flickr, "rest_call", fake_rest_call)
+    summary = comments_svc._sync_flickr(db, posts)
+
+    assert summary == {"sampled": 3, "comments_new": 0, "likes_new": 3, "errors": 0}
+    assert blocked == [], f"write lock held across HTTP calls: {blocked}"
+    assert db.query(PostLike).count() == 3
+    db.close()
+    engine.dispose()
