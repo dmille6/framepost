@@ -340,3 +340,20 @@ def test_tumblr_samples_score_reblogs_and_report_a_median(db):
     (s,) = ac.collect_samples(db, platform="tumblr")
     assert s.quality == 4 + 2 * 3 + 1 * 3
     assert ac.summarize([s])["median_reposts"] == 2
+
+
+def test_short_lived_token_does_not_raise_a_health_warning(db):
+    """Tumblr's access token lasts under an hour and renews on use, so an expired or
+    nearly expired one is normal and must not show the "System degraded" banner."""
+    from services import health
+
+    _cred(db, expires_in=timedelta(minutes=-30))
+    assert [w for w in health._platform_warnings(db) if w["platform"] == "tumblr"] == []
+
+
+def test_token_with_no_refresh_token_still_warns(db):
+    from services import health
+
+    _cred(db, expires_in=timedelta(minutes=-30), refresh=None)
+    warnings = [w for w in health._platform_warnings(db) if w["platform"] == "tumblr"]
+    assert warnings and warnings[0]["severity"] == "error"

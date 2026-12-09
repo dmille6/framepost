@@ -21,6 +21,12 @@ HEARTBEAT_TTL_SECONDS = 120  # brief: "last heartbeat within 2 minutes"
 # means the daily refresh has been failing for 2+ days and a human needs to know.
 TOKEN_WARN_DAYS = 5
 
+# Platforms whose access token lives for minutes and is renewed from a refresh token
+# each time it is used. Their expiry is always "0 days away" and often in the past
+# between posts, which says nothing about the connection. A refresh that really fails
+# is caught by the connection check, which flags the credential reauth_required.
+REFRESH_ON_USE = frozenset({"tumblr"})
+
 
 def _platform_warnings(db) -> list[dict[str, str]]:
     """Credential problems worth a banner: expired/expiring tokens, sticky errors."""
@@ -49,6 +55,8 @@ def _platform_warnings(db) -> list[dict[str, str]]:
             })
             continue
         expires = cred.token_expires
+        if cred.platform in REFRESH_ON_USE and cred.refresh_token:
+            expires = None
         if expires is not None:
             if expires.tzinfo is None:
                 expires = expires.replace(tzinfo=timezone.utc)
