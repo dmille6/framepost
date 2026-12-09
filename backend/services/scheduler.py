@@ -856,15 +856,15 @@ def _build_caption_for(platform: str, post: Post, db) -> str:
     return body
 
 
-def _instagram_link_for(db, post: Post) -> tuple[str | None, str | None]:
-    """(url, account) for the Instagram line on a Tumblr post: this photo's own
-    Instagram post when it is already up, otherwise the profile. (None, None) when
-    Instagram is not connected."""
+def _instagram_link_for(db, post: Post) -> str | None:
+    """The link for the Instagram line on a Tumblr post: this photo's own Instagram
+    post when it is already up, otherwise the profile. None when Instagram is not
+    connected."""
     cred = db.execute(
         select(PlatformCredential).where(PlatformCredential.platform == "instagram")
     ).scalar_one_or_none()
     if not cred or not cred.access_token or not cred.account_name:
-        return None, None
+        return None
     pp = db.execute(
         select(PostPlatform).where(
             PostPlatform.post_id == post.id,
@@ -872,8 +872,7 @@ def _instagram_link_for(db, post: Post) -> tuple[str | None, str | None]:
             PostPlatform.status == "posted",
         )
     ).scalar_one_or_none()
-    url = (pp.remote_url if pp else None) or f"https://www.instagram.com/{cred.account_name}/"
-    return url, cred.account_name
+    return (pp.remote_url if pp else None) or f"https://www.instagram.com/{cred.account_name}/"
 
 
 def _split_hashtag_block(text: str) -> tuple[str, list[str]]:
@@ -1312,11 +1311,11 @@ def _post_to_platform(db, cred: PlatformCredential, post: Post, fired_at: dateti
             _carousel_frames(db, post) if carousel_svc.is_lead(post)
             else [(_source_for(post), alt)]
         )
-        ig_url, ig_account = _instagram_link_for(db, post)
+        ig_url = _instagram_link_for(db, post)
         result = tumblr.post_photos(
             db=db, frames=frames, text=body, tags=tumblr_tags,
             source_url=flickr.public_url(db, post.flickr_url),
-            instagram_url=ig_url, instagram_account=ig_account,
+            instagram_url=ig_url,
         )
         remote_id, remote_url = result["remote_id"], result["url"]
     elif cred.platform == "pinterest":

@@ -362,11 +362,11 @@ def test_token_with_no_refresh_token_still_warns(db):
 def test_instagram_line_closes_the_caption_and_links_whole():
     content = tumblr.build_npf(
         [("image-0", "image/jpeg", None)], "First paragraph.\n\nSecond.",
-        instagram_url="https://www.instagram.com/p/ABC/", instagram_account="stagephoto",
+        instagram_url="https://www.instagram.com/p/ABC/",
     )
     last = content[-1]
     assert [b["type"] for b in content] == ["image", "text", "text", "text"]
-    assert last["text"] == "Instagram: @stagephoto"
+    assert last["text"] == "View on Instagram" and "@" not in last["text"]
     assert last["formatting"] == [{"start": 0, "end": len(last["text"]), "type": "link",
                                    "url": "https://www.instagram.com/p/ABC/"}]
 
