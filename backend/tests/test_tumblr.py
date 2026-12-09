@@ -357,3 +357,20 @@ def test_token_with_no_refresh_token_still_warns(db):
     _cred(db, expires_in=timedelta(minutes=-30), refresh=None)
     warnings = [w for w in health._platform_warnings(db) if w["platform"] == "tumblr"]
     assert warnings and warnings[0]["severity"] == "error"
+
+
+def test_instagram_line_closes_the_caption_and_links_whole():
+    content = tumblr.build_npf(
+        [("image-0", "image/jpeg", None)], "First paragraph.\n\nSecond.",
+        instagram_url="https://www.instagram.com/p/ABC/", instagram_account="stagephoto",
+    )
+    last = content[-1]
+    assert [b["type"] for b in content] == ["image", "text", "text", "text"]
+    assert last["text"] == "Instagram: @stagephoto"
+    assert last["formatting"] == [{"start": 0, "end": len(last["text"]), "type": "link",
+                                   "url": "https://www.instagram.com/p/ABC/"}]
+
+
+def test_no_instagram_line_without_a_link():
+    content = tumblr.build_npf([("image-0", "image/jpeg", None)], "Only this.")
+    assert [b["type"] for b in content] == ["image", "text"]

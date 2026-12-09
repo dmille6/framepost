@@ -370,9 +370,27 @@ def text_block(text: str) -> dict[str, Any]:
     return block
 
 
-def build_npf(frames: list[tuple[str, str, str | None]], text: str) -> list[dict[str, Any]]:
+def instagram_block(url: str, account: str | None = None) -> dict[str, Any]:
+    """A closing "Instagram: @account" line, the whole of it linked to `url`. Tumblr
+    shows one source link per post and that is the Flickr page, so the Instagram copy
+    gets its own line at the end of the caption, directly above the source."""
+    text = f"Instagram: @{account}" if account else "Instagram"
+    return {
+        "type": "text",
+        "text": text,
+        "formatting": [{"start": 0, "end": len(text), "type": "link", "url": url}],
+    }
+
+
+def build_npf(
+    frames: list[tuple[str, str, str | None]],
+    text: str,
+    *,
+    instagram_url: str | None = None,
+    instagram_account: str | None = None,
+) -> list[dict[str, Any]]:
     """NPF content blocks: one image block per (identifier, mime, alt) frame, then the
-    caption as one text block per paragraph."""
+    caption as one text block per paragraph, then the Instagram line when there is one."""
     content: list[dict[str, Any]] = []
     for identifier, mime, alt in frames:
         block: dict[str, Any] = {
@@ -385,6 +403,8 @@ def build_npf(frames: list[tuple[str, str, str | None]], text: str) -> list[dict
     for para in (p.strip() for p in (text or "").split("\n\n")):
         if para:
             content.append(text_block(para[:4096]))
+    if instagram_url:
+        content.append(instagram_block(instagram_url, instagram_account))
     return content
 
 
@@ -395,6 +415,8 @@ def post_photos(
     text: str,
     tags: list[str] | None = None,
     source_url: str | None = None,
+    instagram_url: str | None = None,
+    instagram_account: str | None = None,
 ) -> dict[str, str]:
     """Create one Tumblr post holding every frame. Returns {remote_id, url}."""
     if not frames:
@@ -416,7 +438,11 @@ def post_photos(
         npf_frames.append((identifier, mime, alt))
         files.append((identifier, (src.name, src.read_bytes(), mime)))
 
-    body: dict[str, Any] = {"content": build_npf(npf_frames, text), "state": state}
+    body: dict[str, Any] = {
+        "content": build_npf(npf_frames, text, instagram_url=instagram_url,
+                             instagram_account=instagram_account),
+        "state": state,
+    }
     tag_list = clean_tags(tags or [])
     if tag_list:
         body["tags"] = ",".join(tag_list)
