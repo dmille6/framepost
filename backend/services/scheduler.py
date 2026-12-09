@@ -25,7 +25,6 @@ from models import Album, AppConfig, DiskSample, PlatformCredential, Post, PostA
 from services import carousel as carousel_svc, alt_text as alt_text_svc, caption_text, publish_errors, channel_health, feed_claim, backup, cleanup, comments as comments_sync, duplicate, engagement, events, flickr_sync, group_routing, group_throttle, ig_variant, image, media_probe, r2, retry, storage, tags, trending, watcher
 from services import performers as performers_svc
 from services import redact
-from services import tumblr_tags
 from services.platforms import bluesky, flickr, instagram, pinterest, pixelfed, tumblr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -857,23 +856,6 @@ def _build_caption_for(platform: str, post: Post, db) -> str:
     return body
 
 
-def _tumblr_tags_for(db, post: Post, caption_tags: list[str]) -> list[str]:
-    """The post's tags rewritten for Tumblr (services/tumblr_tags): spaced phrases, the
-    20 that matter first, led by the performers and the show from the structured fields."""
-    venue = db.get(Venue, post.venue_id) if post.venue_id else None
-    studio = db.execute(
-        select(AppConfig).where(AppConfig.key == "studio_name")
-    ).scalar_one_or_none()
-    return tumblr_tags.build(
-        caption_tags,
-        performers=[p.display_name for p in performers_svc.get_post_performers(db, post.id)],
-        show=post.show,
-        venue=venue.display_name if venue else None,
-        city=post.city,
-        brand=studio.value if studio else None,
-    )
-
-
 def _instagram_link_for(db, post: Post) -> str | None:
     """The link for the Instagram line on a Tumblr post: this photo's own Instagram
     post when it is already up, otherwise the profile. None when Instagram is not
@@ -1324,8 +1306,8 @@ def _post_to_platform(db, cred: PlatformCredential, post: Post, fired_at: dateti
     elif cred.platform == "tumblr":
         # Tumblr tags are their own field, so the hashtag block comes off the caption
         # and goes there instead of sitting in the text as a row of #words.
-        body, caption_tags = _split_hashtag_block(text)
-        tumblr_tags = _tumblr_tags_for(db, post, caption_tags)
+        # The tags go out exactly as the post carries them: no respelling, no reordering.
+        body, tumblr_tags = _split_hashtag_block(text)
         frames = (
             _carousel_frames(db, post) if carousel_svc.is_lead(post)
             else [(_source_for(post), alt)]
